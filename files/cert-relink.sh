@@ -66,6 +66,15 @@ fi
 # re-cover them if another lineage matches.
 for vf in "$CONFIG_DIR"/vhosts/*.conf; do
   [[ -f "$vf" ]] || continue
+  # Snakeoil paths never exist in this image — an old template emitted them.
+  # Apache honors the LAST SSLCertificateFile, so these lines either sat
+  # dead-last (breaking configtest entirely) or shadowed the real cert.
+  if grep -q 'ssl-cert-snakeoil' "$vf"; then
+    sed -i "s|/etc/ssl/certs/ssl-cert-snakeoil.pem|$CONFIG_DIR/certs/admin.crt|;
+            s|/etc/ssl/private/ssl-cert-snakeoil.key|$CONFIG_DIR/certs/admin.key|" "$vf"
+    echo "cert-relink: snakeoil cert refs reset to fallback: $(basename "$vf")"
+    changed=1
+  fi
   # tr -d '\r': CRLF endings would make the -e check see a phantom path.
   cf="$(awk '$1=="SSLCertificateFile"{print $2; exit}' "$vf" | tr -d '\r')"
   if [[ -n "$cf" && ! -e "$cf" ]]; then

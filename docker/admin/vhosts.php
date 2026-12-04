@@ -14,6 +14,16 @@ function stage_and_save(string $name, string $content): array {
     return admin_run(['vhost-save', $name]);
 }
 
+// Which enabled vhost file claims $host as a ServerName/ServerAlias
+// (basename w/o .conf), excluding $exclude — or '' when unclaimed.
+function servername_taken_by(string $host, string $exclude = ''): string {
+    foreach (vhost_list() as $v) {
+        if ($v['name'] === $exclude) continue;
+        if (in_array($host, $v['names'], true)) return $v['name'];
+    }
+    return '';
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     if (isset($_POST['save_basic'])) {
@@ -97,13 +107,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     . "</VirtualHost>\n";
             }
             if ($p443) {
-                $vh443 = str_replace('@LISTEN_HTTP_PORT@', '@LISTEN_HTTPS_PORT@', $tpl);
+                // Only the template's second (proxy) block renders here — its
+                // first block is the cleartext redirect, which the form emits
+                // itself under :$lh. Rendering both on the HTTPS port gave a
+                // duplicate ServerName whose self-Redirect shadowed the proxy.
+                $vh443 = substr($tpl, strpos($tpl, '</VirtualHost>') + strlen('</VirtualHost>'));
                 $vh443 = str_replace(
-                    "    ServerAdmin webmaster@localhost\n",
-                    "    ServerAdmin webmaster@localhost\n"
-                        . "    SSLEngine on\n"
-                        . "    SSLCertificateFile $certf\n"
-                        . "    SSLCertificateKeyFile $keyf\n",
+                    ['/config/certs/admin.crt', '/config/certs/admin.key'],
+                    [$certf, $keyf],
                     $vh443
                 );
                 $content .= "\n" . $render($vh443);
@@ -111,6 +122,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // filenames must sort after 000-gate.conf — GateD is the
             // catch-all default vhost, so nothing may precede it in sites-enabled
             $file = preg_match('/^[a-z]/', $name) ? $name : "n-$name";
+            if (file_exists(VHOSTS_DIR . "/$file.conf")
+                || ($tb = servername_taken_by($host, $file)) !== '') {
+                flash("duplicate — a vhost already claims $host"
+                    . ($tb !== '' ? " ($tb.conf)" : " ($file.conf)")
+                    . "; edit or remove it first", false);
+                $vhosts = glob(VHOSTS_DIR . '/*.conf') ?: [];
+                header('Location: vhosts.php'); exit;
+            }
             [$rc, $out] = stage_and_save($file, $content);
             flash_apply($out, $rc === 0);
             if ($rc === 0 && $p443 && $lin === '') {
@@ -122,18 +141,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (isset($_POST['save_raw'])) {
         $name = strtolower(trim($_POST['name_raw'] ?? ''));
         $content = $_POST['content'] ?? '';
-        $sn = '';
-        if (preg_match('/^\s*ServerName\s+(\S+)/mi', $content, $sm)) $sn = strtolower($sm[1]);
+        // Every claimed name — all ServerName AND ServerAlias tokens across
+        // all <VirtualHost> blocks — is checked: an alias smuggles a claimed
+        // FQDN past a first-line-only match.
+        $names = [];
+        if (preg_match_all('/^\s*Server(?:Name|Alias)\s+(.+)/mi', $content, $nm)) {
+            foreach ($nm[1] as $line) {
+                foreach (preg_split('/\s+/', trim($line)) as $t) {
+                    if ($t !== '') $names[] = strtolower($t);
+                }
+            }
+        }
+        $names = array_unique($names);
         if (!preg_match('/^[a-z0-9.-]+$/', $name)) {
             flash('bad vhost name', false);
         } elseif (!str_contains($content, '<VirtualHost')) {
             flash('content does not look like a vhost (missing <VirtualHost>)', false);
-        } elseif ($gh !== '' && $sn === $gh) {
-            flash("vhost ServerName $sn is the Access Portal's own FQDN", false);
         } else {
-            $file = preg_match('/^[a-z]/', $name) ? $name : "n-$name";
-            [$rc, $out] = stage_and_save($file, $content);
-            flash_apply($out, $rc === 0);
+            $file  = preg_match('/^[a-z]/', $name) ? $name : "n-$name";
+            $tb    = '';
+            $ghHit = '';
+            foreach ($names as $n) {
+                if ($gh !== '' && $n === $gh) { $ghHit = $n; break; }
+                if (($tb = servername_taken_by($n, $file)) !== '') break;
+            }
+            if ($ghHit !== '') {
+                flash("vhost ServerName/Alias $ghHit is the Access Portal's own FQDN", false);
+            } elseif ($tb !== '') {
+                flash("duplicate — $tb.conf already claims $n", false);
+            } elseif (file_exists(VHOSTS_DIR . "/$file.conf")
+                      && ($_POST['editing'] ?? '') !== $file) {
+                // Overwriting an existing file is only allowed through its
+                // own edit link; a fresh save under a taken name is refused.
+                flash("duplicate — $file.conf already exists; use its edit link or remove it", false);
+            } else {
+                [$rc, $out] = stage_and_save($file, $content);
+                flash_apply($out, $rc === 0);
+            }
         }
         $vhosts = glob(VHOSTS_DIR . '/*.conf') ?: [];
     } elseif (isset($_POST['del'])) {
@@ -148,9 +192,9 @@ $editing = $_GET['edit'] ?? '';
 $editContent = $editing && preg_match('/^[a-z0-9.-]+$/', $editing)
     ? (string)@file_get_contents(VHOSTS_DIR . "/$editing.conf") : '';
 
-page_head('HTTP vhosts');
+page_head('HTTP/S vhosts');
 ?>
-<h1>HTTP vhosts</h1>
+<h1>HTTP/S vhosts</h1>
 
 <div class="card">
 <h2>Enabled vhosts</h2>
@@ -218,6 +262,7 @@ to <code>/config/vhosts/&lt;name&gt;.conf</code>. Configs that fail Apache's
 configtest are refused.</p>
 <form method="post" data-apply>
 <?= csrf_field() ?>
+<input type="hidden" name="editing" value="<?= esc($editing) ?>">
 <label>Vhost name</label>
 <input type="text" name="name_raw" value="<?= esc($editing ?: '') ?>" placeholder="myapp" required>
 <label>Config</label>

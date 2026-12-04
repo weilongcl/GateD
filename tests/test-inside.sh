@@ -41,8 +41,12 @@ assert "config written"            test -f /etc/gated.conf
 assert "gate hostname in conf"     grep -q 'gate.example.test' /etc/gated.conf
 assert "index.php deployed"        test -f /var/www/gated/index.php
 assert "index.php php -l"          php -l /var/www/gated/index.php
+assert "mfa.php deployed"          test -f /var/www/gated/mfa.php
+assert "mfa.php php -l"            php -l /var/www/gated/mfa.php
+assert "qrcode.js deployed"        test -f /var/www/gated/assets/qrcode.js
 assert "portal-lib deployed"       test -f /var/www/gated/portal-lib.php
 assert "portal-lib php -l"         php -l /var/www/gated/portal-lib.php
+assert "auth dir www-data"         test "$(stat -c %U /config/auth)" = "www-data"
 assert "gate-api deployed"         test -f /var/www/gate-api/index.php
 assert "ip-whitelist executable"   test -x /usr/local/sbin/ip-whitelist.sh
 assert "state dir exists"          test -d /var/lib/gated

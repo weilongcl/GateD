@@ -8,8 +8,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $wanPrev = conf_get('PORTAL_WAN', 'no');
         $wan     = !empty($_POST['PORTAL_WAN']) ? 'yes' : 'no';
         $gn      = strtolower(trim($_POST['GATE_HOSTNAME'] ?? ''));
-        if ($wan === 'yes' && $gn !== '' && array_filter(vhost_list(), fn($v) => strtolower($v['hostname']) === $gn)) {
-            flash("gate FQDN $gn is already a proxy vhost's ServerName — remove the vhost first", false);
+        if ($wan === 'yes' && $gn !== '' && array_filter(vhost_list(), fn($v) => in_array($gn, $v['names'], true))) {
+            flash("gate FQDN $gn is already claimed by a proxy vhost — remove the vhost first", false);
         } else {
         $pairs = [
             'PORTAL_WAN='      . $wan,
@@ -75,22 +75,107 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             file_put_contents(ADMIN_AUTH, $nu . ':' . password_hash($np, PASSWORD_BCRYPT) . "\n", LOCK_EX);
             chmod(ADMIN_AUTH, 0640);
+            // Rotating the credential also drops admin MFA — the new
+            // password is unknown to the old secret's holder either way.
+            if (admin_mfa() !== null) {
+                admin_mfa_save(null);
+                auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $nu, 'mfa-removed (cred-change)');
+            }
             session_regenerate_id(true);   // kick any other sessions holding the old creds
             $_SESSION['admin'] = $nu;
             auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $nu, 'cred-change');
             echo json_encode(['ok' => true]);
         }
         exit;
+    } elseif (isset($_POST['amfa_begin']) || isset($_POST['amfa_remove'])) {
+        // Admin MFA add/remove — both gated by the current password.
+        // begin returns the pending secret (held in session until the code
+        // confirms); remove deletes it outright.
+        header('Content-Type: application/json');
+        $line = trim((string)@file_get_contents(ADMIN_AUTH));
+        [$au, $ah] = array_pad(explode(':', $line, 2), 2, '');
+        if (!($ah !== '' && password_verify($_POST['cur_pass'] ?? '', $ah))) {
+            sleep(1); echo json_encode(['ok' => false, 'err' => 'current password incorrect']); exit;
+        }
+        if (isset($_POST['amfa_begin'])) {
+            $s = $_SESSION['amfa_pending'] = gate_totp_new_secret();
+            echo json_encode(['ok' => true, 'raw' => $s,
+                'secret' => trim(chunk_split($s, 4, ' ')),
+                'uri'    => admin_otpauth_uri($au, $s)]);
+        } else {
+            admin_mfa_save(null);
+            unset($_SESSION['amfa_pending']);
+            auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $au, 'mfa-removed');
+            echo json_encode(['ok' => true]);
+        }
+        exit;
+    } elseif (isset($_POST['amfa_confirm'])) {
+        // Confirm the pending secret with a live code before persisting —
+        // an unproved secret never activates.
+        header('Content-Type: application/json');
+        $pending = $_SESSION['amfa_pending'] ?? '';
+        $m = $pending !== '' ? totp_match($pending, trim($_POST['totp_code'] ?? '')) : null;
+        if ($m === null) {
+            echo json_encode(['ok' => false, 'err' => $pending === ''
+                ? 'setup expired — start over'
+                : 'code did not match — check the time on your OTP device']);
+        } else {
+            $line = trim((string)@file_get_contents(ADMIN_AUTH));
+            [$au] = array_pad(explode(':', $line, 2), 2, '');
+            admin_mfa_save(['secret' => $pending, 'last_totp' => $m]);
+            unset($_SESSION['amfa_pending']);
+            auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $au, 'mfa-added');
+            echo json_encode(['ok' => true]);
+        }
+        exit;
+    } elseif (isset($_POST['gc_reset'])) {
+        // Admin-driven password reset behind the modal — JSON for fetch().
+        // Sets must_reset so the next portal sign-in forces a fresh password
+        // (and fresh MFA enrollment for MFA-enabled users).
+        header('Content-Type: application/json');
+        $u  = trim($_POST['gc_user'] ?? '');
+        $p  = $_POST['gc_pass'] ?? '';
+        $p2 = $_POST['gc_pass2'] ?? '';
+        $users = gate_users();
+        if (!isset($users[$u])) {
+            echo json_encode(['ok' => false, 'err' => 'no such user']);
+        } elseif (strlen($p) < 8) {
+            echo json_encode(['ok' => false, 'err' => 'password must be at least 8 characters']);
+        } elseif ($p !== $p2) {
+            echo json_encode(['ok' => false, 'err' => 'passwords do not match']);
+        } else {
+            $users[$u] = password_hash($p, PASSWORD_BCRYPT);
+            gate_users_save($users);
+            $hadMfa = false;
+            gate_attrs_update(function(array &$a) use ($u, &$hadMfa) {
+                $au = $a[$u] ?? [];
+                $hadMfa = !empty($au['mfa']);
+                $au['must_reset'] = true;
+                if ($hadMfa) { $au['secret'] = ''; $au['last_totp'] = 0; }
+                $a[$u] = $au;
+            });
+            portal_user_log($_SESSION['admin'] ?? 'admin', $_SERVER['REMOTE_ADDR'] ?? '-',
+                $u, 'password-reset' . ($hadMfa ? ' + mfa-reset' : ''));
+            echo json_encode(['ok' => true]);
+        }
+        exit;
     } elseif (isset($_POST['gc_save'])) {
         $u = trim($_POST['gc_user'] ?? '');
         $p = $_POST['gc_pass'] ?? '';
-        $c = substr(preg_replace('/[^\x20-\x7E]/', '', trim($_POST['gc_comment'] ?? '')), 0, 80);
+        // '|' is the meta-file separator — swap it for '/' so a comment can
+        // never corrupt the gate-users.comments line format.
+        $c = str_replace('|', '/', substr(
+            preg_replace('/[^\x20-\x7E]/', '', trim($_POST['gc_comment'] ?? '')), 0, 80));
+        $mfa = !empty($_POST['gc_mfa']);
         $users = gate_users();
         if (!preg_match('/^[a-zA-Z0-9._@+-]+$/', $u)) {
             flash('bad username — letters, digits, . _ - @ + only (email addresses work)', false);
         } elseif (strlen($p) < 8) {
             flash('password must be at least 8 characters', false);
-        } elseif (!isset($users[$u]) && count($users) >= 50) {
+        } elseif (isset($users[$u])) {
+            flash("duplicate — $u already exists; use reset password to change it, "
+                . "or remove and re-add to change MFA/comment", false);
+        } elseif (count($users) >= 50) {
             flash('credential limit reached (50)', false);
         } else {
             $users[$u] = password_hash($p, PASSWORD_BCRYPT);
@@ -98,21 +183,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $meta = gate_meta();
             $meta[$u] = $c;
             gate_meta_save($meta);
-            flash("gate credential saved for $u", true);
+            // An issued credential always starts in the must_reset state: the
+            // next portal sign-in forces a fresh password, plus MFA enrollment
+            // when MFA is required. A re-issued MFA secret is empty — the user
+            // enrolls at that forced sign-in.
+            gate_attrs_update(function(array &$a) use ($u, $mfa) {
+                $au = $a[$u] ?? [];
+                $au['mfa']        = $mfa;
+                $au['secret']     = '';
+                $au['must_reset'] = true;
+                $au['last_totp']  = 0;
+                $a[$u] = $au;
+            });
+            portal_user_log($_SESSION['admin'] ?? 'admin', $_SERVER['REMOTE_ADDR'] ?? '-',
+                $u, 'created — mfa=' . ($mfa ? 'on' : 'off'));
+            flash("gate credential saved for $u — at next sign-in they set a new password"
+                . ($mfa ? ' and enroll MFA' : ''), true);
         }
     } elseif (isset($_POST['gc_del'])) {
         $u = trim($_POST['gc_del']);
         $users = gate_users();
         if (!isset($users[$u])) {
             flash('no such user', false);
-        } elseif (count($users) <= 1) {
-            flash('refusing to remove the last gate credential', false);
         } else {
             unset($users[$u]);
             gate_users_save($users);
             $meta = gate_meta();
             unset($meta[$u]);
             gate_meta_save($meta);
+            gate_attrs_update(function(array &$a) use ($u) {
+                unset($a[$u]);
+            });
+            portal_user_log($_SESSION['admin'] ?? 'admin', $_SERVER['REMOTE_ADDR'] ?? '-', $u, 'deleted');
             flash("gate credential removed for $u", true);
         }
     }
@@ -187,17 +289,29 @@ their IP, separate from the admin login. Give each person their own
 credential so one can be revoked without affecting the rest; the comment is
 a private note, never shown to them. Passwords are stored encrypted in
 <code>/config/auth/.htpasswd-gate</code>.</p>
-<?php $gusers = gate_users(); $gmeta = gate_meta(); ?>
+<p class="warn"><strong>Issued passwords are temporary.</strong> A newly added
+or admin-reset credential is always forced to set its own password — and
+enroll MFA when required — at first sign-in.</p>
+<?php $gusers = gate_users(); $gmeta = gate_meta(); $gattrs = gate_attrs(); ?>
 <?php if ($gusers): ?>
-<table><tr><th>user</th><th>comment</th><th></th></tr>
-<?php foreach ($gusers as $u => $h): ?>
+<table><tr><th>user</th><th>mfa</th><th>comment</th><th></th></tr>
+<?php foreach ($gusers as $u => $h):
+  $ga   = $gattrs[$u] ?? [];
+  $mfaT = !empty($ga['mfa'])
+        ? (($ga['secret'] ?? '') !== '' ? 'on' : 'pending setup')
+        : '—';
+?>
 <tr>
-  <td><code><?= esc($u) ?></code></td>
+  <td><code><?= esc($u) ?></code><?php if (!empty($ga['must_reset'])): ?>
+    <span class="badge">reset required</span><?php endif; ?></td>
+  <td><?= esc($mfaT) ?></td>
   <td><?= esc($gmeta[$u] ?? '—') ?></td>
-  <td><?php if (count($gusers) > 1): ?>
+  <td style="white-space:nowrap">
+    <button type="button" class="secondary gcResetBtn" data-user="<?= esc($u) ?>"
+      data-mfa="<?= !empty($ga['mfa']) ? '1' : '' ?>">reset password</button>
     <form method="post" data-apply style="display:inline"><?= csrf_field() ?>
       <button class="danger" name="gc_del" value="<?= esc($u) ?>">remove</button>
-    </form><?php else: ?><span class="hint">last credential</span><?php endif; ?>
+    </form>
   </td>
 </tr>
 <?php endforeach; ?>
@@ -205,25 +319,115 @@ a private note, never shown to them. Passwords are stored encrypted in
 <?php endif; ?>
 <form method="post" data-apply>
 <?= csrf_field() ?>
-<div style="display:grid;grid-template-columns:1fr 1fr 1.4fr auto;gap:.75rem;align-items:end">
-<div><?php label('Username','Letters, digits, . _ - @ + only — email addresses work. Saving a username that already exists resets its password and comment.') ?>
+<div style="display:grid;grid-template-columns:1fr 1fr auto 1.4fr auto;gap:.75rem;align-items:end">
+<div><?php label('Username','Letters, digits, . _ - @ + only — email addresses work. An existing username is refused — use reset password to change it, or remove and re-add to change MFA/comment.') ?>
 <input type="text" name="gc_user" required></div>
 <div><?php label('Password','At least 8 characters, stored encrypted.') ?>
 <input type="password" name="gc_pass" minlength="8" required></div>
+<div><?php label('MFA','Require a TOTP second factor for this credential — the user enrolls on next sign-in. Applies to the Access Portal only; sign-in-protected vhosts still ask for the password alone.') ?>
+<div style="min-height:2.2rem;display:flex;align-items:center">
+<input type="checkbox" name="gc_mfa" value="1" style="width:auto"></div></div>
 <div><?php label('Comment','A private note about who this login belongs to; visitors never see it.') ?>
 <input type="text" name="gc_comment" maxlength="80"></div>
-<div><button type="submit" name="gc_save" value="1">Add / update</button></div>
+<div><button type="submit" name="gc_save" value="1">Add user</button></div>
 </div>
 </form>
 </div>
+
+<div id="gcResetModal" style="display:none;position:fixed;inset:0;
+  background:rgba(0,0,0,.6);backdrop-filter:blur(4px);z-index:100;
+  align-items:center;justify-content:center">
+<div class="card" style="width:22rem;margin:0">
+  <h3>Reset password — <code id="gcRUser"></code></h3>
+  <p class="hint" id="gcRNote">For users with MFA enabled, this also resets
+  their MFA — they set it up again at next sign-in.</p>
+  <?php label('New password','At least 8 characters. The user is forced to change it on next sign-in.') ?>
+  <input type="password" id="gcRPass" autocomplete="new-password">
+  <?php label('Confirm new password','') ?>
+  <input type="password" id="gcRPass2" autocomplete="new-password">
+  <p class="hint" id="gcRErr" style="color:#f87171"></p>
+  <div><button type="button" id="gcRSave">Reset password</button>
+  <button type="button" class="secondary" id="gcRCancel">Cancel</button></div>
+</div>
+</div>
+<script>
+(function(){
+  var modal = document.getElementById('gcResetModal'),
+      note  = document.getElementById('gcRNote'),
+      err   = document.getElementById('gcRErr'),
+      user  = '',
+      csrf  = document.querySelector('input[name="csrf"]').value;
+  function close(){ modal.style.display='none'; err.textContent='';
+    document.getElementById('gcRPass').value='';
+    document.getElementById('gcRPass2').value=''; }
+  document.querySelectorAll('.gcResetBtn').forEach(function(b){
+    b.onclick = function(){
+      user = b.getAttribute('data-user');
+      document.getElementById('gcRUser').textContent = user;
+      note.style.display = b.getAttribute('data-mfa') ? '' : 'none';
+      modal.style.display = 'flex';
+      document.getElementById('gcRPass').focus();
+    };
+  });
+  document.getElementById('gcRCancel').onclick = close;
+  document.getElementById('gcRSave').onclick = function(){
+    err.textContent = 'saving…';
+    var fd = new FormData();
+    fd.append('csrf', csrf);
+    fd.append('gc_reset', '1');
+    fd.append('gc_user', user);
+    fd.append('gc_pass', document.getElementById('gcRPass').value);
+    fd.append('gc_pass2', document.getElementById('gcRPass2').value);
+    fetch('settings.php', {method:'POST', body:fd})
+      .then(function(r){ return r.json(); }).then(function(r){
+        if (r.ok) location = 'settings.php?gcreset=' + encodeURIComponent(user);
+        else err.textContent = r.err || 'reset failed';
+      }).catch(function(){ err.textContent = 'request failed'; });
+  };
+})();
+</script>
+<?php
+if (($_GET['gcreset'] ?? '') !== '') flash('password reset for ' . preg_replace('/[^a-zA-Z0-9._@+-]/', '', $_GET['gcreset']) . ' — they must set a new one at next sign-in');
+?>
 
 <div class="card">
 <h2>Admin account</h2>
 <p class="hint">The login for this admin UI — separate from the visitor
 credentials above. Currently signed in as
 <code><?= esc($_SESSION['admin'] ?? '') ?></code>; email addresses work as
-usernames here too. Changing it asks for your current password first.</p>
+usernames here too. Changing it asks for your current password first.
+<?= admin_mfa() !== null ? 'MFA is <strong>on</strong> — a TOTP code is also required to sign in. Changing the credentials below turns it off; re-add it afterwards.' : 'MFA is off.' ?></p>
 <button type="button" id="acctOpen">Change username / password</button>
+<button type="button" class="secondary" id="amfaOpen" style="margin-left:.5rem">
+  <?= admin_mfa() !== null ? 'Remove MFA' : 'Add MFA' ?></button>
+</div>
+
+<div id="amfaModal" style="display:none;position:fixed;inset:0;
+  background:rgba(0,0,0,.6);backdrop-filter:blur(4px);z-index:100;
+  align-items:center;justify-content:center">
+<div class="card" style="width:22rem;margin:0">
+  <div id="amfaStep1">
+    <h3 id="amfaTitle1">Confirm your current password</h3>
+    <input type="password" id="amfaCur" autocomplete="current-password" placeholder="Current password">
+    <p class="hint" id="amfaErr1" style="color:#f87171"></p>
+    <div><button type="button" id="amfaNext">Continue</button>
+    <button type="button" class="secondary" id="amfaCancel1">Cancel</button></div>
+  </div>
+  <div id="amfaStep2" style="display:none">
+    <h3>Set up MFA</h3>
+    <p class="hint">Scan with your OTP app — or copy the secret — then enter
+    the 6-digit code it shows. The code proves the secret arrived; an
+    unconfirmed setup never activates.</p>
+    <div id="amfaQr" style="display:flex;justify-content:center;margin:.8rem 0"></div>
+    <p id="amfaSecret" style="font-family:ui-monospace,monospace;font-size:.8rem;
+      letter-spacing:.1rem;text-align:center;word-break:break-all"></p>
+    <input type="text" id="amfaCode" inputmode="numeric" pattern="[0-9]{6}"
+      maxlength="6" autocomplete="one-time-code" placeholder="6-digit code">
+    <p class="hint" id="amfaErr2" style="color:#f87171"></p>
+    <div><button type="button" id="amfaConfirm">Confirm and enable</button>
+    <button type="button" class="secondary" id="amfaCancel2">Cancel</button></div>
+  </div>
+</div>
 </div>
 
 <div id="acctModal" style="display:none;position:fixed;inset:0;
@@ -252,6 +456,67 @@ usernames here too. Changing it asks for your current password first.</p>
 </div>
 </div>
 
+<script src="assets/qrcode.js"></script>
+<script>
+(function(){
+  var amfa = <?= admin_mfa() !== null ? 'true' : 'false' ?>,
+      modal2 = document.getElementById('amfaModal'),
+      m1 = document.getElementById('amfaStep1'),
+      m2 = document.getElementById('amfaStep2'),
+      mcur = document.getElementById('amfaCur'),
+      me1 = document.getElementById('amfaErr1'),
+      me2 = document.getElementById('amfaErr2'),
+      csrf2 = document.querySelector('input[name="csrf"]').value;
+  function mpost(body, cb){
+    var fd = new FormData();
+    fd.append('csrf', csrf2);
+    for (var k in body) fd.append(k, body[k]);
+    fetch('settings.php', {method:'POST', body:fd})
+      .then(function(r){ return r.json(); }).then(cb)
+      .catch(function(){ cb({ok:false, err:'request failed'}); });
+  }
+  function mclose(){ modal2.style.display='none'; m1.style.display='';
+    m2.style.display='none'; me1.textContent=''; me2.textContent='';
+    mcur.value=''; document.getElementById('amfaCode').value=''; }
+  document.getElementById('amfaOpen').onclick = function(){
+    document.getElementById('amfaTitle1').textContent = amfa
+      ? 'Remove MFA — confirm your current password'
+      : 'Add MFA — confirm your current password';
+    modal2.style.display='flex'; mcur.focus(); };
+  document.getElementById('amfaCancel1').onclick = mclose;
+  document.getElementById('amfaCancel2').onclick = mclose;
+  document.getElementById('amfaNext').onclick = function(){
+    me1.textContent = 'checking…';
+    if (amfa) {
+      mpost({amfa_remove:'1', cur_pass:mcur.value}, function(r){
+        if (r.ok) { location = 'settings.php?amfa=removed'; }
+        else { me1.textContent = r.err || 'failed'; }
+      });
+    } else {
+      mpost({amfa_begin:'1', cur_pass:mcur.value}, function(r){
+        if (r.ok) {
+          m1.style.display='none'; m2.style.display='';
+          qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+          var qr = qrcode(0, 'M');
+          qr.addData(r.uri); qr.make();
+          document.getElementById('amfaQr').innerHTML =
+            '<div style="background:#fff;padding:.6rem;border-radius:.25rem">'
+            + qr.createSvgTag(4, 0) + '</div>';
+          document.getElementById('amfaSecret').textContent = r.secret;
+          document.getElementById('amfaCode').focus();
+        } else { me1.textContent = r.err || 'failed'; }
+      });
+    }
+  };
+  document.getElementById('amfaConfirm').onclick = function(){
+    me2.textContent = 'checking…';
+    mpost({amfa_confirm:'1', totp_code:document.getElementById('amfaCode').value}, function(r){
+      if (r.ok) { location = 'settings.php?amfa=added'; }
+      else { me2.textContent = r.err || 'failed'; }
+    });
+  };
+})();
+</script>
 <script>
 (function(){
   var modal = document.getElementById('acctModal'),
@@ -296,5 +561,7 @@ usernames here too. Changing it asks for your current password first.</p>
 })();
 </script>
 <?php
-if (($_GET['acct'] ?? '') === 'ok') flash('admin credentials updated');
+if (($_GET['acct'] ?? '') === 'ok') flash('admin credentials updated — any admin MFA was removed; re-add it above');
+if (($_GET['amfa'] ?? '') === 'added') flash('MFA enabled for the admin account');
+if (($_GET['amfa'] ?? '') === 'removed') flash('admin MFA removed');
 page_foot(); ?>

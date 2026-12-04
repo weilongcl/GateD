@@ -11,13 +11,34 @@ if (isset($_GET['logout'])) {
 $setup = !admin_exists();
 $err = '';
 
+// Second factor in flight: the password already verified; only the code
+// remains. A pending username lives only in the session.
+$pending = $_SESSION['admin_pending'] ?? null;
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     sleep(1); // blunt online brute force; the admin is LAN-only regardless
     $user = trim($_POST['user'] ?? '');
     $pass = $_POST['pass'] ?? '';
 
-    if ($setup) {
+    if ($pending !== null && isset($_POST['totp_code'])) {
+        $mfa = admin_mfa();
+        $m   = $mfa !== null
+            ? totp_match($mfa['secret'], trim($_POST['totp_code']), (int)($mfa['last_totp'] ?? -1))
+            : null;
+        if ($m !== null) {
+            $mfa['last_totp'] = $m;
+            admin_mfa_save($mfa);
+            auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $pending, 'ok');
+            session_regenerate_id(true);
+            $_SESSION['admin'] = $pending;
+            unset($_SESSION['admin_pending']);
+            header('Location: index.php');
+            exit;
+        }
+        auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $pending, 'mfa-fail');
+        $err = 'Incorrect code — try again.';
+    } elseif ($setup) {
         $pass2 = $_POST['pass2'] ?? '';
         if (!preg_match('/^[a-zA-Z0-9._@+-]{1,64}$/', $user)) {
             $err = 'Username may contain letters, digits, dot, dash, underscore, @, + — email addresses work.';
@@ -38,14 +59,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $line = trim((string)@file_get_contents(ADMIN_AUTH));
         [$u, $hash] = array_pad(explode(':', $line, 2), 2, '');
         if ($user === $u && $hash && password_verify($pass, $hash)) {
-            auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $user, 'ok');
-            session_regenerate_id(true);
-            $_SESSION['admin'] = $user;
-            header('Location: index.php');
-            exit;
+            if (admin_mfa() !== null) {
+                // Password passed — rotate before holding the login for the
+                // TOTP code (a planted pre-auth id must not survive).
+                session_regenerate_id(true);
+                $pending = $_SESSION['admin_pending'] = $user;
+            } else {
+                auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $user, 'ok');
+                session_regenerate_id(true);
+                $_SESSION['admin'] = $user;
+                header('Location: index.php');
+                exit;
+            }
+        } else {
+            auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $user, 'fail');
+            $err = 'Invalid credentials.';
         }
-        auth_log('admin', $_SERVER['REMOTE_ADDR'] ?? '-', $user, 'fail');
-        $err = 'Invalid credentials.';
     }
 }
 
@@ -59,6 +88,17 @@ page_head($setup ? 'Admin setup' : 'Login');
 gate, so pick a strong password and keep it somewhere safe. Credentials are
 stored in <code>/config/auth/admin.passwd</code>.</p>
 <?php endif; ?>
+<?php if ($pending !== null): ?>
+<form method="post">
+<?= csrf_field() ?>
+<p class="hint">Enter the 6-digit code from your OTP app to finish signing in.</p>
+<label>Verification code</label>
+<input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}"
+  maxlength="6" autocomplete="one-time-code" required autofocus>
+<div style="margin-top:1rem"><button type="submit">Verify</button>
+<a class="btn secondary" style="margin-left:.5rem" href="login.php?logout=1">Cancel</a></div>
+</form>
+<?php else: ?>
 <form method="post">
 <?= csrf_field() ?>
 <label>Username</label>
@@ -71,5 +111,6 @@ stored in <code>/config/auth/admin.passwd</code>.</p>
 <?php endif; ?>
 <div style="margin-top:1rem"><button type="submit"><?= $setup ? 'Create account' : 'Log in' ?></button></div>
 </form>
+<?php endif; ?>
 </div>
 <?php page_foot(); ?>

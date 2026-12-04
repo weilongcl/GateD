@@ -7,6 +7,10 @@ const CONF       = '/etc/gated.conf';
 const ADMIN_AUTH = '/config/auth/admin.passwd';
 const GATE_AUTH  = '/config/auth/.htpasswd-gate';
 const GATE_META  = '/config/auth/gate-users.comments';
+// Per-user portal attributes (mfa/secret/must_reset) + TOTP + the
+// portal-users log are shared with the Access Portal — same container
+// filesystem, single implementation, no drift. Function-only file.
+require_once '/var/www/gated/portal-lib.php';
 const JOBS_DIR   = '/config/jobs';
 const STAGE_DIR  = '/config/stage';
 const VHOSTS_DIR = '/config/vhosts';
@@ -18,6 +22,10 @@ if (is_dir('/config')) {
     @mkdir('/config/sessions', 0700, true);
     session_save_path('/config/sessions');
 }
+ini_set('session.use_strict_mode', '1');   // refuse client-chosen ids
+// Distinct cookie name — cookies ignore :port, so sharing PHPSESSID with
+// the Access Portal on the same host would stomp sessions both ways.
+session_name('GATEADMINSESSID');
 session_set_cookie_params([
     'lifetime' => 0,
     'path'     => '/',
@@ -36,7 +44,7 @@ header('Referrer-Policy: no-referrer');
 header('Strict-Transport-Security: max-age=15552000');
 header('X-Robots-Tag: noindex, nofollow');
 header('Cache-Control: no-store');
-header("Content-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; "
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
      . "style-src 'self' 'unsafe-inline'; "
      . "font-src 'self'; img-src 'self' data:; "
      . "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
@@ -57,6 +65,29 @@ function csrf_field(): string {
 }
 
 function admin_exists(): bool { return file_exists(ADMIN_AUTH); }
+
+// ---- admin MFA (TOTP) ------------------------------------------------------
+// One admin user, one secret — /config/auth/admin.totp as JSON
+// {secret, last_totp}. null/absent = MFA off. TOTP helpers come from
+// portal-lib.php (required above).
+function admin_mfa(): ?array {
+    $j = @json_decode((string)@file_get_contents(CONFIG_DIR . '/auth/admin.totp'), true);
+    return (is_array($j) && ($j['secret'] ?? '') !== '') ? $j : null;
+}
+function admin_mfa_save(?array $m): void {
+    $f = CONFIG_DIR . '/auth/admin.totp';
+    if ($m === null) { @unlink($f); return; }
+    file_put_contents($f . '.tmp', json_encode($m) . "\n", LOCK_EX);
+    @chmod($f . '.tmp', 0640);
+    rename($f . '.tmp', $f);
+}
+// otpauth:// URI — issuer/name carries GateD Admin + the gate FQDN.
+function admin_otpauth_uri(string $user, string $secret): string {
+    $host   = strtolower(trim(conf_get('GATE_HOSTNAME')));
+    $issuer = 'GateD Admin' . ($host !== '' ? ': ' . $host : '');
+    return 'otpauth://totp/' . rawurlencode($issuer . ':' . $user)
+         . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer);
+}
 
 function logged_in(): bool { return !empty($_SESSION['admin']); }
 
@@ -215,17 +246,35 @@ function forward_map(): array {
     }
     return $out;
 }
+// A listen port is claimed per transport protocol; "both" occupies tcp+udp,
+// so it collides with anything on the same port while tcp and udp entries
+// may coexist. Returns the conflicting map entry or null.
+function forward_conflict(array $map, string $listen, string $proto): ?array {
+    foreach ($map as $f) {
+        if ($f['listen'] !== $listen) continue;
+        if ($f['proto'] === 'both' || $proto === 'both' || $f['proto'] === $proto)
+            return $f;
+    }
+    return null;
+}
 
 // ---- saved vhost parsing ------------------------------------------------------
 // Extract the useful fields out of a generated proxy vhost file.
 function vhost_info(string $path): array {
     $c = (string)@file_get_contents($path);
     preg_match_all('/<VirtualHost \*:(\d+)>/', $c, $pm);
-    preg_match('/ServerName\s+(\S+)/', $c, $sm);
+    preg_match_all('/^\s*Server(?:Name|Alias)\s+(.+)/mi', $c, $nm);
+    $names = [];
+    foreach ($nm[1] ?? [] as $line) {
+        foreach (preg_split('/\s+/', trim($line)) as $t) {
+            if ($t !== '') $names[] = strtolower($t);
+        }
+    }
     preg_match('/ProxyPass\s+\/\s+(\S+)\//', $c, $pp);
     return [
         'name'     => basename($path, '.conf'),
-        'hostname' => $sm[1] ?? '',
+        'hostname' => $names[0] ?? '',
+        'names'    => $names,
         'backend'  => rtrim($pp[1] ?? '', '/'),
         'ports'    => array_values(array_unique($pm[1] ?? [])),
         'auth'     => str_contains($c, 'AuthUserFile'),
@@ -449,7 +498,7 @@ HTML;
             'whitelist.php' => 'Whitelist',
             'settings.php'  => 'Settings',
             'forwards.php'  => 'Port forwards',
-            'vhosts.php'    => 'HTTP vhosts',
+            'vhosts.php'    => 'HTTP/S vhosts',
             'certbot.php'   => 'TLS / certbot',
             'ddns.php'      => 'Dynamic DNS',
             'cron.php'      => 'Cron',

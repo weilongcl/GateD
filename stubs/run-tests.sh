@@ -200,7 +200,7 @@ x gate-admin.sh conf-set DDNS_ENABLED=no >/dev/null
 echo "== FORWARD_MAP validation =="
 ck "accept bare entry"     "set FORWARD_MAP" "$(x gate-admin.sh conf-set 'FORWARD_MAP=522:192.168.1.50:22')"
 ck "accept proto suffix"   "set FORWARD_MAP" "$(x gate-admin.sh conf-set 'FORWARD_MAP=5222:192.168.1.50:53/both')"
-ck "reject empty target"   "bad target"      "$(x gate-admin.sh conf-set 'FORWARD_MAP=522::22')"
+ck "reject empty target"   "FORWARD_MAP target" "$(x gate-admin.sh conf-set 'FORWARD_MAP=522::22')"
 ck "reject admin port"     "reserved"        "$(x gate-admin.sh conf-set 'FORWARD_MAP=54321:192.168.1.50:443')"
 x gate-admin.sh conf-set GATE_HTTPS_LISTEN=5443 GATE_HTTPS_PORT=5443 >/dev/null
 ck "warn on gate port"     "WARNING: 5443"   "$(x gate-admin.sh conf-set 'FORWARD_MAP=5443:192.168.1.50:443')"
@@ -272,6 +272,77 @@ VH'
 ck "vhost-save enables" "enabled" "$(x gate-admin.sh vhost-save stubtest)"
 ck "vhost answers 301"  "301" "$(x curl -sk -o /dev/null -w '%{http_code}' -H 'Host: stubtest.invalid' http://127.0.0.1:580/ || true)"
 ck "vhost-del removes"  "removed" "$(x gate-admin.sh vhost-del stubtest)"
+
+echo "== vhost render/migration (snakeoil + shadow-redirect regressions) =="
+# proxy.vhost.conf must reference the GateD-managed fallback pair — the
+# Debian snakeoil files it used to cite are not installed in the image, so
+# every form-generated vhost died at configtest.
+ck "template no snakeoil" "0" "$(x sh -c 'grep -c ssl-cert-snakeoil /usr/share/gated/proxy.vhost.conf || true')"
+ck "template fallback pair" "admin.crt" "$(x grep -o 'admin\.crt' /usr/share/gated/proxy.vhost.conf | head -1)"
+# A staged conf citing a missing cert must fail configtest AND name the
+# offending directive — a bare "configtest failed" hid which file broke.
+x sh -c 'cat > /config/stage/badcert.conf <<VH
+<VirtualHost *:5443>
+    ServerName badcert.invalid
+    SSLEngine on
+    SSLCertificateFile /nonexistent/missing.pem
+    SSLCertificateKeyFile /nonexistent/missing.key
+</VirtualHost>
+VH'
+ck "bad cert refuses"     "configtest failed" "$(x gate-admin.sh vhost-save badcert || true)"
+ck "error names culprit"  "missing.pem"       "$(x gate-admin.sh vhost-save badcert 2>&1 || true)"
+ck "bad cert not persisted" "" "$(x ls /config/vhosts/badcert.conf 2>/dev/null || true)"
+# A proxy-shaped conf must actually proxy — a redirect-first sibling block
+# used to shadow it (503 = upstream refused, i.e. ProxyPass ran, no Redirect).
+x sh -c 'cat > /config/stage/pxytest.conf <<VH
+<VirtualHost *:5443>
+    ServerName pxytest.invalid
+    SSLEngine on
+    SSLCertificateFile /config/certs/admin.crt
+    SSLCertificateKeyFile /config/certs/admin.key
+    ProxyPass / http://127.0.0.1:59998/
+    ProxyPassReverse / http://127.0.0.1:59998/
+</VirtualHost>
+VH'
+ck "proxy vhost saves"   "enabled" "$(x gate-admin.sh vhost-save pxytest)"
+ck "proxies not redirects" "503"  "$(x curl -sk -o /dev/null -w '%{http_code}' --resolve pxytest.invalid:5443:127.0.0.1 https://pxytest.invalid:5443/ || true)"
+x gate-admin.sh vhost-del pxytest >/dev/null
+# Legacy conf shape (shadow-redirect + snakeoil) heals via the cert-relink
+# snakeoil sweep + the entrypoint's self-redirect strip.
+x sh -c 'cat > /config/vhosts/legtest.conf <<VH
+<VirtualHost *:5443>
+    ServerName legtest.invalid
+    SSLEngine on
+    SSLCertificateFile /etc/ssl/certs/ssl-cert-snakeoil.pem
+    SSLCertificateKeyFile /etc/ssl/private/ssl-cert-snakeoil.key
+    Redirect permanent / https://legtest.invalid/
+</VirtualHost>
+
+<VirtualHost *:5443>
+    ServerName legtest.invalid
+    SSLEngine on
+    SSLCertificateFile /etc/ssl/certs/ssl-cert-snakeoil.pem
+    SSLCertificateKeyFile /etc/ssl/private/ssl-cert-snakeoil.key
+    ProxyPass / http://127.0.0.1:59998/
+    ProxyPassReverse / http://127.0.0.1:59998/
+</VirtualHost>
+VH
+cert-relink.sh >/dev/null 2>&1
+awk -v port=5443 '"'"'
+  BEGIN { RS=""; ORS="\n\n" }
+  {
+    keep=1
+    if ($0 ~ "<VirtualHost \\*:" port ">" && $0 !~ /ProxyPass/) {
+      if (match($0, /ServerName[ \t]+[A-Za-z0-9._*-]+/)) {
+        sn=substr($0, RSTART, RLENGTH); sub(/^ServerName[ \t]+/, "", sn)
+        if (index($0, "Redirect permanent / https://" sn "/")) keep=0
+      }
+    }
+    if (keep) print
+  }'"'"' /config/vhosts/legtest.conf > /tmp/legtest.conf && mv /tmp/legtest.conf /config/vhosts/legtest.conf'
+ck "snakeoil healed"     "0" "$(x sh -c 'grep -c ssl-cert-snakeoil /config/vhosts/legtest.conf || true')"
+ck "shadow block dropped" "1" "$(x sh -c 'grep -c "<VirtualHost" /config/vhosts/legtest.conf')"
+x rm -f /config/vhosts/legtest.conf
 
 echo "== portal :580 is redirect-only =="
 ck "http 301 to https"   "301" "$(x curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:580/)"
@@ -534,7 +605,7 @@ x sh -c 'mkdir -p /config/letsencrypt/live/gate.test.local
   RENEWED_LINEAGE=/config/letsencrypt/live/gate.test.local \
     bash /config/letsencrypt/renewal-hooks/deploy/relink-gate-cert.sh'
 ck "name-only lineage skipped" "/config/certs/admin.crt" "$(x readlink /config/certs/gate.crt)"
-x sh -c 'mkdir -p /config/letsencrypt/live/bundle.test /config/letsencrypt/archive/bundle.test
+x sh -c 'mkdir -p /config/letsencrypt/live/bundle.test /config/letsencrypt/archive/bundle.test /config/letsencrypt/renewal
   openssl req -x509 -newkey rsa:2048 -keyout /tmp/gk.pem -out /tmp/gc.pem -days 1 -nodes -subj /CN=other.test -addext subjectAltName=DNS:gate.test.local 2>/dev/null
   cp /tmp/gc.pem /config/letsencrypt/archive/bundle.test/cert1.pem
   cp /tmp/gc.pem /config/letsencrypt/archive/bundle.test/chain1.pem
@@ -811,7 +882,7 @@ x htpasswd -D /etc/apache2/.htpasswd-gate __sec >/dev/null 2>&1
 # though every caller already escapeshellargs.
 ck "vhost-save traversal" "bad vhost name" \
   "$(x gate-admin.sh vhost-save '../etc/evil' 2>&1 || true)"
-ck "conf injection fail"  "bad CIDR" \
+ck "conf injection fail"  "may not contain" \
   "$(x gate-admin.sh conf-set 'EXTRA_CIDRS=1.2.3.0/24";rm -rf /' 2>&1 || true)"
 ck "bad job id refused"   "bad job id" \
   "$(x gate-admin.sh job-run '../../etc/cron.d/evil' 2>&1 || true)"

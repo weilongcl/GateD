@@ -21,11 +21,13 @@ RUN python3 -m venv --system-site-packages /opt/certbot-venv \
  && ln -sf /opt/certbot-venv/bin/certbot /usr/local/bin/certbot
 
 COPY files/index.php /var/www/gated/index.php
+COPY files/mfa.php /var/www/gated/mfa.php
 COPY files/portal-lib.php /var/www/gated/portal-lib.php
 COPY files/assets/ /var/www/gated/assets/
 COPY files/api/ /var/www/gate-api/
 COPY docker/admin/ /var/www/gate-admin/
 COPY files/assets/fonts.css /var/www/gate-admin/assets/fonts.css
+COPY files/assets/qrcode.js /var/www/gate-admin/assets/qrcode.js
 COPY files/assets/fonts/ /var/www/gate-admin/assets/fonts/
 COPY files/ip-whitelist.sh \
      files/setup-whitelist-firewall.sh \

@@ -60,15 +60,8 @@ if ($peer === '' || peer_is_cdn_edge($peer)) {
 }
 
 // ---- rate limit (same shape as the portal's failed-auth limiter) ------------
-$rlIp   = get_client_ip() ?? $peer;
-$file   = $RL_DIR . '/' . sha1($rlIp) . '.json';
-$now    = time();
-$fails  = is_readable($file)
-    ? array_values(array_filter(
-        (array)json_decode((string)file_get_contents($file), true),
-        fn($t) => $now - (int)$t < $RL_WINDOW))
-    : [];
-if (count($fails) >= ($RL_FREE + $RL_HOURLY)) {
+$rlIp = get_client_ip() ?? $peer;
+if (gate_rl_check($RL_DIR, $rlIp, $RL_FREE + $RL_HOURLY, $RL_WINDOW)) {
     gate_auth_log($rlIp, 'api-key', 'rate-limited');
     api_access_log($rlIp, 'auth', 'rate-limited');
     api_out(429, ['ok' => false, 'error' => 'too many failed attempts — try again later']);
@@ -97,9 +90,7 @@ foreach ([
     if ($tok !== '' && hash_equals($hash, hash('sha256', $tok))) { $authed = true; break; }
 }
 if (!$authed) {
-    $fails[] = $now;
-    @mkdir($RL_DIR, 0700, true);
-    @file_put_contents($file, json_encode($fails), LOCK_EX);
+    gate_rl_record($RL_DIR, $rlIp, $RL_WINDOW);
     gate_auth_log($rlIp, 'api-key', 'fail');
     api_access_log($rlIp, 'auth', 'bad key');
     api_out(401, ['ok' => false, 'error' => 'missing or invalid API key']);

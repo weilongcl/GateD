@@ -169,7 +169,9 @@ log "Deploying files"
 
 install -d -m 0755 "$DOCROOT" "$DOCROOT/assets" "$DOCROOT/assets/fonts" "$STATE_DIR"
 install -m 0644 -o root -g root "$FILES/index.php" "$DOCROOT/index.php"
+install -m 0644 -o root -g root "$FILES/mfa.php" "$DOCROOT/mfa.php"
 install -m 0644 -o root -g root "$FILES/portal-lib.php" "$DOCROOT/portal-lib.php"
+install -m 0644 -o root -g root "$FILES/assets/qrcode.js" "$DOCROOT/assets/qrcode.js"
 install -m 0644 -o root -g root "$FILES/assets/bootstrap.min.css" "$DOCROOT/assets/bootstrap.min.css"
 install -m 0644 -o root -g root "$FILES/assets/fonts.css" "$DOCROOT/assets/fonts.css"
 install -m 0644 -o root -g root "$FILES/assets/fonts/"*.woff2 "$DOCROOT/assets/fonts/"
@@ -183,6 +185,12 @@ install -d -m 0755 /config /config/logs /config/state /config/jobs \
   /config/stage /config/vhosts /config/certs
 # www-data writes portal/api logs and staged jobs through PHP.
 chown www-data:www-data /config/logs /config/jobs /config/stage 2>/dev/null || true
+# /config/auth holds the gate htpasswd + per-user portal attrs (TOTP seeds,
+# must_reset flags) — on docker the entrypoint makes the same dir; the
+# portal's self-service MFA/password flows write it as www-data.
+install -d -m 0750 -o www-data -g www-data /config/auth
+# Portal + admin sessions persist here so a restart doesn't log anyone out.
+install -d -m 0700 -o www-data -g www-data /config/sessions
 
 for s in ip-whitelist.sh setup-whitelist-firewall.sh \
          update-cdn-whitelist.sh whitelist-maint-mode.sh \
@@ -209,13 +217,14 @@ EOF
 chmod 0644 "$CONF"
 
 # ------------------------------------------------------------------ sudoers
-log "Configuring sudo (arg-pinned to the three whitelist actions)"
+log "Configuring sudo (arg-pinned to the whitelist actions + gate-pass)"
 
 PHP_USER="www-data"  # mod_php under Debian apache2
 cat > "$SUDOERS" <<EOF
 $PHP_USER ALL=(root) NOPASSWD: $SBIN/ip-whitelist.sh add *, \\
     $SBIN/ip-whitelist.sh remove *, \\
-    $SBIN/ip-whitelist.sh permanent *
+    $SBIN/ip-whitelist.sh permanent *, \\
+    $SBIN/gate-admin.sh gate-pass *
 EOF
 chmod 0440 "$SUDOERS"
 visudo -cf "$SUDOERS" >/dev/null || die "sudoers file failed visudo check"

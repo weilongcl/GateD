@@ -14,8 +14,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $s = (int)('5' . $tport);
             $listen = $s > 65535 ? (string)((int)$tport - 1) : (string)$s;
         }
+        $listen = (string)(int)$listen;   // canonicalize: '056690' == '56690'
         $proto  = in_array($_POST['proto'] ?? 'tcp', ['tcp','udp','both'], true)
                   ? $_POST['proto'] : 'tcp';
+        // The target reaches socat verbatim — same shape gate-admin.sh's
+        // valid_host_or_ip requires (hostname, IPv4, or [v6]).
+        if (!preg_match('/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/', $target)
+            && !preg_match('/^\[[0-9A-Fa-f:]+\]$/', $target)
+            && filter_var($target, FILTER_VALIDATE_IP) === false) {
+            flash('target must be a hostname or IP', false);
+            header('Location: forwards.php'); exit;
+        }
+        if (!ctype_digit($tport) || (int)$tport < 1 || (int)$tport > 65535) {
+            flash('target port must be 1-65535', false);
+            header('Location: forwards.php'); exit;
+        }
+        if (($dup = forward_conflict($map, $listen, $proto)) !== null) {
+            flash("duplicate — port $listen already forwards "
+                . ($dup['proto'] === 'both' ? 'TCP+UDP' : strtoupper($dup['proto']))
+                . " to {$dup['target']}:{$dup['port']}; remove it first", false);
+            header('Location: forwards.php'); exit;
+        }
         $entry  = ($listen === $tport) ? "$target:$tport" : "$listen:$target:$tport";
         if ($proto !== 'tcp') $entry .= "/$proto";
         $raw    = conf_get('FORWARD_MAP');

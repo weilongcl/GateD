@@ -83,6 +83,7 @@ valid_port() {
 check_listen_port() {
   local lp="$1" proto="${2:-tcp}"
   valid_port "$lp" || die "invalid port: $lp"
+  lp=$((10#$lp))   # canonicalize: '054321' is the same socket as '54321'
   for r in $RESERVED_PORTS; do
     [[ "$lp" == "$r" ]] && die "port $lp is reserved for the admin UI"
   done
@@ -236,6 +237,13 @@ conf-set)
   for kv in "$@"; do
     key="${kv%%=*}"; val="${kv#*=}"
     [[ "$kv" == *=* ]] || die "not KEY=VALUE: $kv"
+    # /etc/gated.conf is sourced by root scripts — a value that survives
+    # storage inside "..." may still expand ($(), ``, ${}) or break quoting
+    # (") into full root code execution. Refuse every such character.
+    case "$val" in
+      *'"'*|*'`'*|*'$'*|*"'"*|*'\'*|*$'\n'*|*$'\r'*|*$'\t'*)
+        die "$key: value may not contain quotes, dollar, backtick, backslash, or control chars" ;;
+    esac
     case "$key" in
       GATE_HOSTNAME)
         [[ "$val" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ || -z "$val" ]] \
@@ -260,18 +268,40 @@ conf-set)
       DDNS_USER|DDNS_PASS|DDNS_TOKEN)
         : ;;
       LAN_CIDR|EXTRA_CIDRS|LAN6_CIDRS|EXTRA6_CIDRS)
-        for c in ${val//,/ }; do valid_cidr "$c" || die "bad CIDR in $key: $c"; done ;;
+        for c in ${val//,/ }; do
+          valid_cidr "$c" || die "bad CIDR in $key: $c"
+          # /0 means "always allow everything" — the gate would pass all
+          # traffic unconditionally.
+          [[ "$c" != "0.0.0.0/0" && "$c" != "::/0" ]] \
+            || die "$key: /0 would allow the entire internet"
+        done ;;
       IPV6_ENABLED|ALLOW_PERMANENT|PORTAL_WAN)
         [[ "$val" == "yes" || "$val" == "no" ]] || die "$key must be yes|no" ;;
       GATE_HTTP_PORT|GATE_HTTPS_PORT|GATE_HTTP_LISTEN|GATE_HTTPS_LISTEN)
+        [[ "$val" =~ ^[0-9]+$ ]] && val=$((10#$val))
         valid_port "$val" || die "bad port for $key: $val"
         [[ "$val" != "54321" ]] || die "$key: 54321 is reserved for the admin UI" ;;
       FORWARD_MAP)
         IFS=',' read -ra _e <<< "$val"
+        # Listen ports are claimed per transport — two entries may share a
+        # port only when they occupy disjoint sockets (one tcp, one udp).
+        # "both" expands to tcp+udp and collides with anything on that port.
+        seen_lpp=' '
         for e in "${_e[@]}"; do
           [[ -z "$e" ]] && continue
           read -r lp tgt tp proto <<< "$(map_entry "$e")" \
             || die "bad FORWARD_MAP entry: $e"
+          lp=$((10#$lp))   # canonical: '056690' collides with '56690'
+          # The target reaches socat verbatim — constrain it to a real
+          # host/IP token so a stray ';' or space can't form a broken or
+          # surprising socat address.
+          valid_host_or_ip "$tgt" || die "bad FORWARD_MAP target: $tgt"
+          protos="$proto"; [[ "$proto" == "both" ]] && protos="tcp udp"
+          for pp in $protos; do
+            [[ "$seen_lpp" == *" $lp/$pp "* ]] \
+              && die "FORWARD_MAP: listen port $lp/$pp is used twice"
+            seen_lpp+="$lp/$pp "
+          done
           check_listen_port "$lp" "$proto"
           valid_port "$tp" || die "bad target port: $tp"
           t="${tgt#[}"; t="${t%]}"
@@ -300,20 +330,37 @@ vhost-save)
   stage="$STAGE_DIR/${name}.conf"
   [[ -f "$stage" ]] || die "no staged file: $stage"
   # The Access Portal's own FQDN may not be claimed by a proxy vhost — it
-  # would shadow the portal on the shared listener.
-  sn="$(grep -oP '^\s*ServerName\s+\K\S+' "$stage" | head -1 | tr 'A-Z' 'a-z' || true)"
+  # would shadow the portal on the shared listener. Scan EVERY ServerName/
+  # ServerAlias token: a conf can claim extra names beyond the first line.
   gh="$(grep -oP 'GATE_HOSTNAME="\K[^"]+' "$CONF" 2>/dev/null | tr 'A-Z' 'a-z' || true)"
-  [[ -n "$gh" && "$sn" == "$gh" ]] \
-    && die "vhost ServerName $sn collides with GATE_HOSTNAME (the Access Portal)"
+  if [[ -n "$gh" ]]; then
+    while read -r t; do
+      [[ -n "$t" && "$t" == "$gh" ]] \
+        && die "vhost names $t — collides with GATE_HOSTNAME (the Access Portal)"
+    done < <(grep -oiP '^\s*Server(?:Name|Alias)\s+\K.*' "$stage" \
+             | tr 'A-Z' 'a-z' | tr -s ' \t' '\n\n' || true)
+  fi
   mkdir -p "$VHOSTS_DIR"
+  # Enable from the STAGED copy first and configtest before persisting: a
+  # conf that lands in $VHOSTS_DIR is re-linked by entrypoint on every boot,
+  # and one broken file there previously took down every custom vhost.
+  ln -sfn "$stage" "/etc/apache2/sites-enabled/${name}.conf"
+  if ! ct_out="$(apachectl configtest 2>&1)"; then
+    rm -f "/etc/apache2/sites-enabled/${name}.conf"
+    # A previous working conf under this name keeps running.
+    [[ -f "$VHOSTS_DIR/${name}.conf" ]] \
+      && ln -sfn "$VHOSTS_DIR/${name}.conf" "/etc/apache2/sites-enabled/${name}.conf"
+    # The first Syntax error line names the culprit file — it may be a
+    # DIFFERENT enabled conf (configtest is global), not necessarily $name.
+    first="$(printf '%s\n' "$ct_out" | grep -m1 -A1 'Syntax error' | tr '\n' ' ' || true)"
+    die "configtest failed — vhost NOT enabled.${first:+ $first}"
+  fi
   cp "$stage" "$VHOSTS_DIR/${name}.conf"
   ln -sfn "$VHOSTS_DIR/${name}.conf" "/etc/apache2/sites-enabled/${name}.conf"
   sysev vhost "saved $name"
-  if ! apachectl configtest >/dev/null 2>&1; then
-    rm -f "/etc/apache2/sites-enabled/${name}.conf"
-    die "configtest failed — vhost NOT enabled. Fix and retry."
+  if ! apachectl graceful; then
+    die "vhost $name saved + enabled, but the running server failed to reload — restart the container"
   fi
-  apachectl graceful
   echo "vhost $name enabled"
   ;;
 
@@ -321,7 +368,11 @@ vhost-del)
   name="${1:-}"
   [[ "$name" =~ ^[a-z0-9.-]+$ ]] || die "bad vhost name: $name"
   rm -f "/etc/apache2/sites-enabled/${name}.conf" "$VHOSTS_DIR/${name}.conf"
-  apachectl configtest >/dev/null 2>&1 && apachectl graceful || true
+  if ! apachectl configtest >/dev/null 2>&1 || ! apachectl graceful; then
+    # The conf is gone on disk but the running server keeps the old config —
+    # the vhost can remain live until a restart.
+    echo "WARNING: $name deleted on disk, but the running server failed to reload — it may still answer until restart" >&2
+  fi
   sysev vhost "deleted $name"
   echo "vhost $name removed"
   ;;
@@ -428,6 +479,12 @@ cdn-wipe)
   # Remove the tagged CDN edge allow rules (v4+v6). Runs when the admin
   # turns off internet exposure for the Access Portal — without these rules
   # the CDN can no longer reach the portal at all.
+  # Also drop RemoteIPHeader so the real-IP header can never be honored
+  # without a populated trusted-proxy list.
+  cat > "$CONFIG_DIR/cdn-remoteip.conf" <<'EOF'
+# Intentionally empty — update-cdn-whitelist.sh writes RemoteIPHeader +
+# RemoteIPTrustedProxyList here when CDN edge ranges are applied.
+EOF
   for cmd in iptables ip6tables; do
     "${cmd}-save" 2>/dev/null | \
       awk -v cmt="(CDN|CF)-HTTP-HTTPS" '$0 ~ cmt { sub(/^-A/, cmd " -D"); print }' cmd="$cmd" | \
@@ -515,8 +572,11 @@ gate-pass)
   user="${1:-}"; pass="${2:-}"
   [[ "$user" =~ ^[a-zA-Z0-9._@+-]+$ ]] || die "bad username"
   [[ -n "$pass" ]] || die "empty password"
-  # -c would recreate the file and wipe other users — touch + -b upserts only.
-  [[ -f "$HTPASSWD" ]] || { touch "$HTPASSWD"; chmod 0640 "$HTPASSWD"; }
+  # Password changes only — this is the portal self-service path, and an
+  # upsert would silently mint new credentials. Creation belongs to the
+  # admin UI's gc_save flow.
+  [[ -f "$HTPASSWD" ]] && grep -q "^${user}:" "$HTPASSWD" \
+    || die "no gate credential named $user"
   htpasswd -bB "$HTPASSWD" "$user" "$pass" >/dev/null
   chmod 0640 "$HTPASSWD"; chown root:www-data "$HTPASSWD" 2>/dev/null || true
   sysev auth "gate credential updated for $user"

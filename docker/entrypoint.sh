@@ -110,13 +110,25 @@ a2ensite gate-admin >/dev/null 2>&1 || true
 
 # CDN remoteip plumbing — the IncludeOptional conf-enabled stub needs both
 # files present at first boot; the range updater regenerates them each run.
+# NOTE: mod_remoteip honors RemoteIPHeader from ANY client while the
+# trusted-proxy list is empty, which would let visitors spoof REMOTE_ADDR
+# (defeats the auth rate limiter and IP-based checks). Force the include to
+# a no-header form whenever no edge ranges are present — covers both fresh
+# boots and upgrades that persisted the old always-on header.
 [[ -f "$CONFIG_DIR/cdn-ranges.txt" ]] || : > "$CONFIG_DIR/cdn-ranges.txt"
-[[ -f "$CONFIG_DIR/cdn-remoteip.conf" ]] || cat > "$CONFIG_DIR/cdn-remoteip.conf" <<'EOF'
+if [[ ! -s "$CONFIG_DIR/cdn-ranges.txt" ]]; then
+    cat > "$CONFIG_DIR/cdn-remoteip.conf" <<'EOF'
+# Intentionally empty — update-cdn-whitelist.sh writes RemoteIPHeader +
+# RemoteIPTrustedProxyList here when CDN edge ranges are applied.
+EOF
+else
+    [[ -f "$CONFIG_DIR/cdn-remoteip.conf" ]] || cat > "$CONFIG_DIR/cdn-remoteip.conf" <<'EOF'
 <IfModule mod_remoteip.c>
     RemoteIPHeader CF-Connecting-IP
     RemoteIPTrustedProxyList /config/cdn-ranges.txt
 </IfModule>
 EOF
+fi
 
 # certbot deploy hook — after issuing/renewing the GATE_HOSTNAME lineage,
 # repoint the gate symlinks and reload. certbot exports RENEWED_LINEAGE.
@@ -218,13 +230,45 @@ for v in "$CONFIG_DIR"/vhosts/*.conf; do
   [[ -f "$v" ]] || continue
   sed -i -e "s|<VirtualHost \*:80>|<VirtualHost *:$LHTTP>|g" \
          -e "s|<VirtualHost \*:443>|<VirtualHost *:$LHTTPS>|g" "$v"
+  # Heal confs written while the template referenced Debian snakeoil — that
+  # package isn't installed, so the last (effective) cert directive pointed
+  # at a missing file and broke configtest for every vhost-save.
+  sed -i -e "s|/etc/ssl/certs/ssl-cert-snakeoil.pem|$CONFIG_DIR/certs/admin.crt|g" \
+         -e "s|/etc/ssl/private/ssl-cert-snakeoil.key|$CONFIG_DIR/certs/admin.key|g" "$v"
+  # Drop redirect-only blocks on the HTTPS listener that self-target their
+  # own ServerName — a generation bug emitted them ahead of the real proxy
+  # block, where they shadowed it with an https->same-host loop.
+  awk -v port="$LHTTPS" '
+    BEGIN { RS=""; ORS="\n\n" }
+    {
+      keep=1
+      if ($0 ~ "<VirtualHost \\*:" port ">" && $0 !~ /ProxyPass/) {
+        if (match($0, /ServerName[ \t]+[A-Za-z0-9._*-]+/)) {
+          sn=substr($0, RSTART, RLENGTH); sub(/^ServerName[ \t]+/, "", sn)
+          if (index($0, "Redirect permanent / https://" sn "/")) keep=0
+        }
+      }
+      if (keep) print
+    }' "$v" > "$v.tmp" && mv "$v.tmp" "$v"
   ln -sfn "$v" "/etc/apache2/sites-enabled/$(basename "$v")"
 done
 if ! apachectl configtest >/dev/null 2>&1; then
-  echo "WARNING: a persisted vhost breaks configtest — disabling custom vhosts" >&2
+  # One broken persisted conf must not take down the rest: unlink all, then
+  # re-enable one at a time and keep only those that survive configtest.
+  # Without this, every FQDN falls through to the default vhost — the
+  # Access Portal — which looks like "all vhosts point at the gate".
+  echo "WARNING: a persisted vhost breaks configtest — isolating it" >&2
   for v in "$CONFIG_DIR"/vhosts/*.conf; do
     [[ -f "$v" ]] || continue
     rm -f "/etc/apache2/sites-enabled/$(basename "$v")"
+  done
+  for v in "$CONFIG_DIR"/vhosts/*.conf; do
+    [[ -f "$v" ]] || continue
+    ln -sfn "$v" "/etc/apache2/sites-enabled/$(basename "$v")"
+    if ! apachectl configtest >/dev/null 2>&1; then
+      echo "WARNING: disabling broken vhost $(basename "$v")" >&2
+      rm -f "/etc/apache2/sites-enabled/$(basename "$v")"
+    fi
   done
 fi
 

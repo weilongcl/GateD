@@ -3,6 +3,8 @@
 # PORTAINER DEPLOY
 #   1. Load the image first:      docker load < gated-latest.tar.gz
 #      (with the image present, the build: block below is simply ignored)
+#      Tarball is linux/amd64 — rebuilt by ./save-tarball.sh on any host
+#      arch; do not docker-save a native arm64 build for deployment.
 #   2. Paste this file into a Portainer stack.
 #   3. Set the CONFIG_DIR stack environment variable to the host path that
 #      should hold persistent state (default: /opt/gated/config), or edit

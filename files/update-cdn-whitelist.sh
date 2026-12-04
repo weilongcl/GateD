@@ -122,6 +122,40 @@ if [[ "$IPV6_ENABLED" == "yes" ]]; then
   ranges_v6 > "$RANGES6_TMP"
 fi
 
+# Every fetched line must be a real, globally-routable network. A malformed
+# or hostile response must never reach iptables — and cdn-ranges.txt is the
+# mod_remoteip TRUSTED-PROXY list: a /0, private, or junk entry in it turns
+# the real-IP header into an anyone-can-spoof remote address. Any bad line
+# aborts the whole update, leaving the previous rules in place.
+while read -r net; do
+  [[ -z "${net//[[:space:]]/}" ]] && continue
+  python3 - "$net" <<'PY' >/dev/null 2>&1 || die "refusing non-public/invalid network in CDN ranges: $net"
+import ipaddress, sys
+try:
+    n = ipaddress.ip_network(sys.argv[1].strip(), strict=False)
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if n.prefixlen > 0 and n.is_global else 1)
+PY
+done < "$RANGES_TMP"
+# Normalize: only stripped, validated lines may reach iptables / the trust file.
+grep -oE '[^[:space:]]+' "$RANGES_TMP" > "$RANGES_TMP.clean" && mv "$RANGES_TMP.clean" "$RANGES_TMP"
+if [[ "$IPV6_ENABLED" == "yes" ]]; then
+  while read -r net; do
+    [[ -z "${net//[[:space:]]/}" ]] && continue
+    python3 - "$net" <<'PY' >/dev/null 2>&1 || die "refusing non-public/invalid network in CDN ranges: $net"
+import ipaddress, sys
+try:
+    n = ipaddress.ip_network(sys.argv[1].strip(), strict=False)
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if n.prefixlen > 0 and n.is_global else 1)
+PY
+  done < "$RANGES6_TMP"
+  grep -oE '[^[:space:]]+' "$RANGES6_TMP" > "$RANGES6_TMP.clean" && mv "$RANGES6_TMP.clean" "$RANGES6_TMP"
+fi
+[[ -s "$RANGES_TMP" ]] || die "CDN range fetch produced no usable $CDN_PROVIDER IPv4 ranges"
+
 # Remove our tagged rules (both the current and the legacy CF tag)
 cleanup_rules() {
   local cmd="$1"

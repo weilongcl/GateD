@@ -55,6 +55,14 @@ EOF
 }
 IP="$CANONICAL_IP"
 
+# A /0 would ACCEPT every source — the entire point of the gate is per-IP
+# control. Refuse it on adds even though ip_network() considers it valid;
+# remove stays allowed so a legacy /0 rule can still be cleaned up.
+if [[ "$ACTION" != "remove" && ( "$IP" == "0.0.0.0/0" || "$IP" == "::/0" ) ]]; then
+  echo "Refusing /0 — whitelisting every address defeats the gate" >&2
+  exit 1
+fi
+
 if [[ "$IP" == *:* ]]; then
   if [[ "$IPV6_ENABLED" != "yes" ]]; then
     echo "IPv6 address given but IPV6_ENABLED is not 'yes' in $CONF" >&2
