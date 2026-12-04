@@ -16,8 +16,9 @@ required on any device.
 ## Quick start (Docker)
 
 ```bash
+docker pull ghcr.io/weilongcl/gated:latest   # or skip to build from source
 cd docker
-docker compose up -d          # builds the image on first run
+docker compose up -d
 ```
 
 Then, in order:
@@ -26,13 +27,14 @@ Then, in order:
    create the admin account.
 2. **Settings tab**: set the GateD FQDN and CDN provider; add Access
    Portal credentials.
-3. **HTTP vhosts** and **Port forwards** tabs: publish the services.
+3. **HTTP/S vhosts** and **Port forwards** tabs: publish the services.
 4. **Firewall & Docker tab**: copy the generated `ports:` block into
    `docker-compose.yml`, run `docker compose up -d` again, then create
    the printed NAT rules on the router.
 
-**Portainer alternative:** load the image with
-`docker load < docker/gated-latest.tar.gz`, paste
+**Portainer alternative:** pull `ghcr.io/weilongcl/gated:latest` on the
+host (or load the offline tarball with
+`docker load < docker/gated-latest.tar.gz` — same image tag), paste
 `docker-compose.yml` into a stack, set the `CONFIG_DIR` environment
 variable to the host path for state, deploy.
 
@@ -48,7 +50,7 @@ answers the internet with silence rather than a refusal. Scanners
 cannot tell the ports exist.
 
 Two kinds of forwarders sit behind that wall: Apache, which reverse-
-proxies HTTP vhosts and can see the real client IP, and socat, which
+proxies HTTP/S vhosts and can see the real client IP, and socat, which
 passes raw TCP/UDP byte streams. Neither one makes an access decision.
 They are dumb pipes. The only decision lives in iptables, and it is a
 single question: is this source IP on the whitelist?
@@ -313,11 +315,13 @@ Everything else is plumbing between the internet and the services.
 ### Step 1 — Start the container and log in
 
 ```bash
-cd docker && docker compose up -d      # builds the image on first run
+docker pull ghcr.io/weilongcl/gated:latest
+cd docker && docker compose up -d
 ```
 
-**Portainer instead?** Load `docker/gated-latest.tar.gz` on the host
-(`docker load < gated-latest.tar.gz`), paste `docker-compose.yml` into
+**Portainer instead?** Pull `ghcr.io/weilongcl/gated:latest` (or load
+`docker/gated-latest.tar.gz` on an offline host), paste
+`docker-compose.yml` into
 a stack, set the `CONFIG_DIR` env var to the host path for state,
 deploy, then pick up at the next paragraph.
 
@@ -339,7 +343,7 @@ compose deployment, add the line and run
 (settings, users, certs) goes into the `CONFIG_DIR` folder mounted
 at `/config`, so it all survives rebuilds.
 
-### Step 2 — Tell it what to serve (HTTP vhosts tab)
+### Step 2 — Tell it what to serve (HTTP/S vhosts tab)
 
 For every website or web app to be reachable, add a vhost:
 
@@ -564,7 +568,7 @@ A complete setup: one host (`192.168.1.50`) gating a NAS
 | `dsm.example.com` | `203.0.113.10` (Synology DSM) | DNS-only |
 | `home.example.com` | `203.0.113.10` (convenience name for the forwards) | DNS-only |
 
-**HTTP vhosts tab:**
+**HTTP/S vhosts tab:**
 
 | FQDN | Backend URL | Extras |
 |---|---|---|

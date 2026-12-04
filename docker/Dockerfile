@@ -1,3 +1,5 @@
+# Published image: ghcr.io/weilongcl/gated (multi-arch via docker/publish.sh,
+# amd64 tarball via docker/save-tarball.sh).
 FROM debian:12-slim
 ENV DEBIAN_FRONTEND=noninteractive
 

@@ -80,7 +80,10 @@ performant enough to add no noticeable latency in normal play
    so random scanners cannot find the backend services.
 2. Signing in with an issued credential whitelists that connection's
    real source IP (carried in the CDN header) for the configured
-   duration: an hour, a week, or permanently.
+   duration: an hour, a week, or permanently. Credentials can carry a
+   TOTP second factor — the portal asks for it at sign-in once enrolled,
+   and newly issued or admin-reset credentials are forced through a
+   password reset plus MFA setup at first use.
 3. That IP then reaches whatever was published: proxied web apps,
    forwarded TCP/UDP ports, anything. Every other source still gets
    silence.
@@ -106,9 +109,9 @@ and per IP from the admin UI.
 
 | Module | What it does |
 |---|---|
-| **Access Portal** | The outside-facing doorbell. Per-client credentials, timed or permanent grants, real client IP via the CDN header. Every knock is audit-logged, and each credential is individually revocable from the admin UI. |
+| **Access Portal** | The outside-facing doorbell. Per-client credentials, timed or permanent grants, real client IP via the CDN header, optional TOTP second factor. Every knock is audit-logged, and each credential is individually revocable from the admin UI. |
 | **Port forwards** | Raw TCP/UDP listeners (socat) for anything that is not web traffic: SSH, Synology Drive, game servers, WireGuard. A listener goes live when added in the UI, and edits restart it automatically. |
-| **HTTP vhosts** | Reverse proxy for LAN web services through the gate, with optional basic auth on top as a second lock for services with weak or missing logins. |
+| **HTTP/S vhosts** | Reverse proxy for LAN web services through the gate, with optional basic auth on top as a second lock for services with weak or missing logins. |
 | **TLS automation** | Built-in certbot: issues real certificates, bundles every hostname into one SAN lineage, and auto-relinks certs onto the right vhosts after every issuance or renewal. |
 | **Firewall core** | An iptables whitelist in the container's own network namespace. LAN always allowed, grants expire on schedule, CDN edge rules managed automatically. |
 | **Dynamic DNS** | The gate hostname tracks a changing WAN IP on a schedule. Cloudflare, DynDNS, DuckDNS, deSEC, or any custom update URL. |
@@ -121,8 +124,12 @@ and per IP from the admin UI.
 One container, one mounted directory, one compose file:
 
 ```bash
+docker pull ghcr.io/weilongcl/gated:latest
 cd docker && docker compose up -d
 ```
+
+`docker compose up -d` alone builds from source when the image is not
+already present.
 
 The admin UI lives at `https://<host>:54321` with a self signed cert. After the admin account is
 created, the **Firewall & Docker** tab generates the exact compose port
@@ -163,7 +170,7 @@ sessions die within seconds:
   errors out on its next packet.
 - **UDP forwards (socat)** — an active flow such as a WireGuard tunnel
   stops passing traffic as soon as its tracking entry is deleted.
-- **HTTP vhosts (Apache)** — keep-alive and WebSocket connections
+- **HTTP/S vhosts (Apache)** — keep-alive and WebSocket connections
   close on their next exchange; fresh connections get silence.
 
 
@@ -196,7 +203,8 @@ GateD leverages security by obscurity as one layer of its model
 rather than its only control. The Access Portal is hardened in its own
 right — PHP-side basic auth against bcrypt credentials, per-source-IP
 rate limiting on failed logins (three free attempts, then five per
-hour, then 429), `X-Robots-Tag: noindex`, and reachability restricted
+hour, then 429), TOTP second factors on both the portal and the admin
+login, `X-Robots-Tag: noindex`, and reachability restricted
 to the CDN's published edge ranges. Behind it, forwarded ports return
 silence rather than refusals, so there is no service banner to
 fingerprint. Backend services are still expected to carry their own

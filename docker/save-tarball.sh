@@ -13,6 +13,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 docker buildx build --platform linux/amd64 \
-  -t docker-gate:latest --load -f docker/Dockerfile .
-docker save docker-gate:latest | gzip -9 > docker/gated-latest.tar.gz
+  -t ghcr.io/weilongcl/gated:latest -t docker-gate:latest \
+  --load -f docker/Dockerfile .
+docker save ghcr.io/weilongcl/gated:latest docker-gate:latest \
+  | gzip -9 > docker/gated-latest.tar.gz
 echo "docker/gated-latest.tar.gz written (linux/amd64)"

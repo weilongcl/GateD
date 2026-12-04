@@ -1,8 +1,9 @@
 # GateD compose — ONE config dir holds all persistent state.
 #
 # PORTAINER DEPLOY
-#   1. Load the image first:      docker load < gated-latest.tar.gz
-#      (with the image present, the build: block below is simply ignored)
+#   1. Get the image first:       docker pull ghcr.io/weilongcl/gated:latest
+#      (or on an offline host:    docker load < gated-latest.tar.gz —
+#      the tarball is tagged with the same ghcr.io name)
 #      Tarball is linux/amd64 — rebuilt by ./save-tarball.sh on any host
 #      arch; do not docker-save a native arm64 build for deployment.
 #   2. Paste this file into a Portainer stack.
@@ -13,10 +14,10 @@
 #      is expected) and create the admin account.
 #
 # Building from the repo instead:  docker compose up -d --build
-# (the build: block names the result docker-gate:latest via image:)
+# (the build: block tags the result with the same image: name below)
 services:
   gate:
-    image: docker-gate:latest
+    image: ghcr.io/weilongcl/gated:latest
     build:
       context: ..
       dockerfile: docker/Dockerfile
