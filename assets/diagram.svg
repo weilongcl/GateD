@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 660" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <title>GateD network diagram — browser knock, CDN edge, iptables whitelist, backends</title>
+  <defs>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#57606a"/>
+    </marker>
+    <marker id="arrBlue" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#4c8bf5"/>
+    </marker>
+    <marker id="arrGreen" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#43a047"/>
+    </marker>
+    <marker id="arrRed" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 Z" fill="#d33"/>
+    </marker>
+  </defs>
+
+  <!-- zones -->
+  <rect x="12" y="12" width="170" height="636" rx="10" fill="rgba(120,120,120,0.06)" stroke="#888" stroke-opacity="0.5"/>
+  <text x="97" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#888">PUBLIC INTERNET</text>
+  <rect x="386" y="12" width="110" height="636" rx="10" fill="rgba(120,120,120,0.06)" stroke="#888" stroke-opacity="0.5"/>
+  <text x="441" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#888">WAN / ROUTER</text>
+  <rect x="508" y="12" width="296" height="636" rx="10" fill="none" stroke="#4c8bf5" stroke-dasharray="6 4" stroke-width="1.5"/>
+  <text x="656" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#4c8bf5">GateD container — own netns (NET_ADMIN)</text>
+  <rect x="816" y="12" width="152" height="636" rx="10" fill="rgba(120,120,120,0.06)" stroke="#888" stroke-opacity="0.5"/>
+  <text x="892" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#888">LAN BACKENDS</text>
+
+  <!-- knock lane -->
+  <rect x="27" y="70" width="140" height="56" rx="8" fill="#e8f0fe" stroke="#4c8bf5" stroke-width="1.5"/>
+  <text x="97" y="94" text-anchor="middle" font-size="13" fill="#1a1a1a">client browser</text>
+  <text x="97" y="113" text-anchor="middle" font-size="11" fill="#555">203.0.113.99</text>
+
+  <rect x="205" y="74" width="170" height="70" rx="8" fill="#fff3e0" stroke="#e8950c" stroke-width="1.5"/>
+  <text x="290" y="95" text-anchor="middle" font-size="12" font-weight="600" fill="#7a4d00">CDN edge — proxied</text>
+  <text x="290" y="112" text-anchor="middle" font-size="11" fill="#7a4d00">gate.example.com</text>
+  <text x="290" y="128" text-anchor="middle" font-size="10" fill="#7a4d00">real-IP header · origin :443</text>
+  <text x="290" y="156" text-anchor="middle" font-size="10" fill="#7a4d00">edge IP ranges whitelisted</text>
+  <text x="290" y="169" text-anchor="middle" font-size="10" fill="#7a4d00">kept current by cron refresh</text>
+
+  <rect x="396" y="86" width="90" height="52" rx="8" fill="#f0f0f0" stroke="#888"/>
+  <text x="441" y="106" text-anchor="middle" font-size="11" fill="#333">WAN :443</text>
+  <text x="441" y="122" text-anchor="middle" font-size="10" fill="#666">DNAT→:5443</text>
+
+  <path d="M167,98 L201,105" stroke="#4c8bf5" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <text x="184" y="88" text-anchor="middle" font-size="11" fill="#4c8bf5" transform="rotate(8 184 88)">443</text>
+  <circle cx="181" cy="70" r="9" fill="#4c8bf5"/>
+  <text x="181" y="74" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">1</text>
+  <text x="97" y="145" text-anchor="middle" font-size="9" fill="#4c8bf5">knock: https://gate.example.com</text>
+
+  <path d="M375,109 L394,110" stroke="#4c8bf5" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <path d="M486,112 L516,140" stroke="#4c8bf5" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <text x="500" y="118" text-anchor="middle" font-size="9" fill="#4c8bf5" transform="rotate(28 500 118)">CDN IPs only</text>
+
+  <!-- iptables gate — spans every lane, scanners included -->
+  <rect x="520" y="60" width="64" height="520" rx="8" fill="#ffe8e8" stroke="#d33" stroke-width="1.5"/>
+  <text x="552" y="320" text-anchor="middle" font-size="12" font-weight="700" fill="#a00" transform="rotate(-90 552 320)">iptables · INPUT DROP + WHITELIST</text>
+
+  <!-- portal internals -->
+  <rect x="620" y="80" width="170" height="58" rx="8" fill="#e8f0fe" stroke="#4c8bf5" stroke-width="1.5"/>
+  <text x="705" y="98" text-anchor="middle" font-size="12" font-weight="600" fill="#1a1a1a">Apache :5443 — Access Portal</text>
+  <text x="705" y="113" text-anchor="middle" font-size="10" fill="#555">basic auth → pick duration</text>
+  <text x="705" y="128" text-anchor="middle" font-size="10" fill="#555">hardened · logged · revocable</text>
+
+  <path d="M584,111 L616,111" stroke="#4c8bf5" stroke-width="2" marker-end="url(#arrBlue)"/>
+
+  <rect x="620" y="160" width="170" height="44" rx="8" fill="#f0f0f0" stroke="#888"/>
+  <text x="705" y="178" text-anchor="middle" font-size="11" fill="#333">PHP → ip-whitelist.sh</text>
+  <text x="705" y="193" text-anchor="middle" font-size="10" fill="#666">+ACCEPT 203.0.113.99 (15m–24h)</text>
+  <path d="M705,138 L705,156" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M620,182 L588,182" stroke="#43a047" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrGreen)"/>
+
+  <!-- authorized lane -->
+  <rect x="27" y="360" width="140" height="60" rx="8" fill="#e8f5e9" stroke="#43a047" stroke-width="1.5"/>
+  <text x="97" y="383" text-anchor="middle" font-size="12" fill="#1a1a1a">same client</text>
+  <text x="97" y="399" text-anchor="middle" font-size="10" fill="#555">now whitelisted</text>
+
+  <rect x="393" y="372" width="96" height="56" rx="8" fill="#f0f0f0" stroke="#888"/>
+  <text x="441" y="392" text-anchor="middle" font-size="11" fill="#333">WAN :443 / :22</text>
+  <text x="441" y="408" text-anchor="middle" font-size="10" fill="#666">DNAT→:5443/:522</text>
+
+  <path d="M167,390 L389,396" stroke="#43a047" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <text x="278" y="384" text-anchor="middle" font-size="10" fill="#43a047">direct</text>
+  <circle cx="181" cy="350" r="9" fill="#43a047"/>
+  <text x="181" y="354" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">2</text>
+  <text x="97" y="440" text-anchor="middle" font-size="9" fill="#43a047">service endpoint:</text>
+  <text x="97" y="452" text-anchor="middle" font-size="9" fill="#43a047">https://service.example.com</text>
+
+  <path d="M489,400 L516,400" stroke="#43a047" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <text x="503" y="416" text-anchor="middle" font-size="9" fill="#43a047">ACCEPT</text>
+
+  <!-- proxy + socat -->
+  <rect x="620" y="378" width="170" height="46" rx="8" fill="#e8f5e9" stroke="#43a047" stroke-width="1.5"/>
+  <text x="705" y="397" text-anchor="middle" font-size="11" fill="#1a1a1a">Apache proxy :5443</text>
+  <text x="705" y="412" text-anchor="middle" font-size="10" fill="#555">photos.example.com</text>
+  <path d="M584,396 L616,399" stroke="#43a047" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+
+  <rect x="620" y="440" width="170" height="42" rx="8" fill="#e8f5e9" stroke="#43a047" stroke-width="1.5"/>
+  <text x="705" y="457" text-anchor="middle" font-size="11" fill="#1a1a1a">socat :522 (TCP/UDP)</text>
+  <text x="705" y="472" text-anchor="middle" font-size="10" fill="#555">raw port forward</text>
+  <path d="M584,430 L622,455" stroke="#43a047" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+
+  <!-- backends -->
+  <rect x="826" y="382" width="132" height="46" rx="8" fill="#e8f5e9" stroke="#43a047" stroke-width="1.5"/>
+  <text x="892" y="401" text-anchor="middle" font-size="11" fill="#1a1a1a">app server</text>
+  <text x="892" y="416" text-anchor="middle" font-size="10" fill="#555">192.168.1.40:443</text>
+  <path d="M790,401 L822,405" stroke="#43a047" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+
+  <rect x="826" y="440" width="132" height="42" rx="8" fill="#e8f5e9" stroke="#43a047" stroke-width="1.5"/>
+  <text x="892" y="457" text-anchor="middle" font-size="11" fill="#1a1a1a">NAS</text>
+  <text x="892" y="472" text-anchor="middle" font-size="10" fill="#555">192.168.1.30:22</text>
+  <path d="M790,461 L822,461" stroke="#43a047" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+
+  <!-- scanner lane — the router forwards it too; GateD is what drops it -->
+  <rect x="27" y="545" width="140" height="44" rx="8" fill="#f6f6f6" stroke="#bbb" stroke-dasharray="4 3"/>
+  <text x="97" y="564" text-anchor="middle" font-size="12" fill="#999">scanner / bot</text>
+  <text x="97" y="580" text-anchor="middle" font-size="10" fill="#bbb">any port, any host</text>
+  <rect x="393" y="545" width="96" height="44" rx="8" fill="#f0f0f0" stroke="#888"/>
+  <text x="441" y="564" text-anchor="middle" font-size="11" fill="#333">WAN :443</text>
+  <text x="441" y="580" text-anchor="middle" font-size="10" fill="#666">DNAT→:5443</text>
+  <path d="M167,567 L389,567" stroke="#d33" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <path d="M489,567 L516,567" stroke="#d33" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrRed)"/>
+  <text x="278" y="560" text-anchor="middle" font-size="10" fill="#d33">no whitelist entry</text>
+  <text x="552" y="600" text-anchor="middle" font-size="10" font-weight="600" fill="#d33">DROP — silence, not refusal</text>
+
+  <!-- footer note -->
+  <text x="656" y="628" text-anchor="middle" font-size="11" fill="#777">WAN speaks canonical 443/22 — firewall DNATs to GateD's 5443/522 — services see real ports again</text>
+</svg>

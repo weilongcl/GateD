@@ -1,0 +1,20 @@
+# Dev-only overlay — a local ACME test CA so the whole certbot pipeline can be
+# exercised end-to-end (incl. fake domains and the gate-cert relink hook)
+# without touching real Let's Encrypt.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# Then on the TLS page use:
+#   action:  certonly
+#   domains: any made-up domain (Pebble accepts everything)
+#   advanced args: --server https://pebble:14000/dir --no-verify-ssl
+#
+# PEBBLE_VA_ALWAYS_VALID makes every challenge pass — nothing external is
+# queried. NEVER use this overlay in production.
+services:
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest
+    environment:
+      PEBBLE_VA_ALWAYS_VALID: "1"
+      PEBBLE_VA_NOSLEEP: "1"
+    restart: unless-stopped

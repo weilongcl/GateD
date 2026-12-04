@@ -1,0 +1,49 @@
+# GateD compose — ONE config dir holds all persistent state.
+#
+# PORTAINER DEPLOY
+#   1. Load the image first:      docker load < gated-latest.tar.gz
+#      (with the image present, the build: block below is simply ignored)
+#   2. Paste this file into a Portainer stack.
+#   3. Set the CONFIG_DIR stack environment variable to the host path that
+#      should hold persistent state (default: /opt/gated/config), or edit
+#      the volumes: line directly.
+#   4. Deploy, then browse to https://<host-ip>:54321 (self-signed warning
+#      is expected) and create the admin account.
+#
+# Building from the repo instead:  docker compose up -d --build
+# (the build: block names the result docker-gate:latest via image:)
+services:
+  gate:
+    image: docker-gate:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: gated
+    restart: unless-stopped          # required: UI restart relies on a policy (always also works)
+    cap_add:
+      # required — the whitelist is iptables inside the container's own
+      # network namespace (container tables only; host rules untouched)
+      - NET_ADMIN
+    ports:
+      # Access Portal — host:container. The container-side ports are FIXED
+      # (5443/580). Change the LEFT side to move the publish port; the same
+      # values live in Settings (GATE_HTTPS_PORT/GATE_HTTP_PORT) and feed
+      # the Firewall & Docker tab's generated blocks — keep them in sync.
+      - "5443:5443"        # router DNATs WAN:443 -> host:5443
+      - "580:580"          # Let's Encrypt HTTP-01 — WAN:80 -> host:580
+      # Admin UI — HTTPS, self-signed cert. LAN ONLY:
+      #   prefer binding to the LAN interface IP, e.g. "192.168.1.5:54321:54321",
+      #   and NEVER port-forward 54321 on the router.
+      - "54321:54321"
+      # Forwarded ports — add one "listen:listen" (or "listen:listen/udp")
+      # line per FORWARD_MAP entry; the Firewall & Docker tab generates
+      # this list for you.
+    environment:
+      GATE_USER: admin
+      # GATE_PASS: changeme   # unset → random password printed to logs once
+      # TZ: America/New_York  # optional — at jobs/cron run on container time
+    volumes:
+      # ONE mount = entire persistent state (conf, whitelist lists, certs,
+      # admin creds, vhosts, logs, jobs). Survives restart AND reimage.
+      # Portainer: set CONFIG_DIR in the stack's environment variables.
+      - ${CONFIG_DIR:-/opt/gated/config}:/config

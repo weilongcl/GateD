@@ -1,0 +1,30 @@
+GateD — third-party components vendored in this repository
+==========================================================
+
+files/assets/bootstrap.min.css
+    Bootstrap v5.3.2 — https://getbootstrap.com/
+    Copyright 2011-2023 The Bootstrap Authors — MIT License
+    License header preserved in the file itself.
+
+files/assets/fonts/source-sans-pro-*.woff2
+files/assets/fonts.css  (local @font-face rules for the above)
+    Source Sans Pro (Adobe) — SIL Open Font License 1.1
+    Copyright 2010-2024 Adobe, Reserved Font Name 'Source'
+    License text: files/assets/fonts/OFL.txt
+
+Runtime dependencies (installed at build/install time, not vendored):
+    apache2, PHP, certbot, socat, at, cron, sudo, curl, iptables,
+    conntrack, iproute2, python3, python3-augeas, openssl, logrotate
+    — all free/open-source software, see Debian package metadata.
+
+Distributing the built Docker image
+------------------------------------
+The published image (ghcr.io or gated-latest.tar.gz) contains binary
+packages from Debian — including GPL-licensed programs (iptables,
+conntrack, socat, readline, and others) alongside MIT/Apache-2.0
+packages. Those programs remain under their own licenses; the MIT
+license above applies only to GateD's own code. Each package's
+license text ships inside the image at /usr/share/doc/*/copyright,
+and corresponding source is available from the Debian archive
+(`apt-get source <pkg>` against the matching release). This is the
+same fulfillment model used by every image on Docker Hub.

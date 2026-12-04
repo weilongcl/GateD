@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 560" font-family="'Source Sans Pro', system-ui, -apple-system, sans-serif">
+  <title>GateD Access Portal — detected IP and duration picker</title>
+  <defs>
+    <radialGradient id="glowTL" cx="0.18" cy="0.08" r="0.55">
+      <stop offset="0%" stop-color="#3b5978" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#3b5978" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBR" cx="0.82" cy="0.92" r="0.55">
+      <stop offset="0%" stop-color="#2e4258" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#2e4258" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- browser chrome -->
+  <rect x="0" y="0" width="480" height="34" fill="#1a1d22"/>
+  <circle cx="18" cy="17" r="4.5" fill="#e05a5a"/>
+  <circle cx="34" cy="17" r="4.5" fill="#e8b93e"/>
+  <circle cx="50" cy="17" r="4.5" fill="#54c46a"/>
+  <rect x="120" y="9" width="240" height="17" rx="8.5" fill="#2a2e35"/>
+  <text x="240" y="21" text-anchor="middle" font-size="9" fill="#9aa4ad" font-family="ui-monospace, monospace">https://gate.example.com</text>
+
+  <!-- page background -->
+  <rect x="0" y="34" width="480" height="526" fill="#101318"/>
+  <rect x="0" y="34" width="480" height="526" fill="url(#glowTL)"/>
+  <rect x="0" y="34" width="480" height="526" fill="url(#glowBR)"/>
+
+  <!-- card -->
+  <rect x="30" y="86" width="420" height="396" rx="4" fill="rgba(20,24,28,.85)" stroke="rgba(255,255,255,.12)"/>
+  <text x="240" y="120" text-anchor="middle" font-size="13" letter-spacing="5" font-weight="300" fill="rgba(255,255,255,.85)">ACCESS CONTROL</text>
+  <line x1="38" y1="134" x2="442" y2="134" stroke="rgba(255,255,255,.15)"/>
+
+  <!-- detected IP -->
+  <text x="50" y="160" font-size="12" font-weight="300" fill="rgba(255,255,255,.8)">Your detected IP:</text>
+  <rect x="50" y="170" width="380" height="34" rx="4" fill="rgba(0,0,0,.4)" stroke="rgba(255,255,255,.15)"/>
+  <text x="240" y="192" text-anchor="middle" font-size="13" fill="rgba(255,255,255,.85)" font-family="ui-monospace, monospace">203.0.113.99</text>
+
+  <!-- duration picker -->
+  <text x="50" y="234" font-size="9" letter-spacing="2" fill="rgba(255,255,255,.55)">SELECT ACCESS DURATION:</text>
+
+  <circle cx="57" cy="250" r="5" fill="none" stroke="rgba(255,255,255,.45)"/>
+  <circle cx="57" cy="250" r="2.5" fill="rgba(255,255,255,.85)"/>
+  <text x="72" y="254" font-size="12" font-weight="300" fill="rgba(255,255,255,.75)">Allow for 1 hour</text>
+
+  <circle cx="57" cy="274" r="5" fill="none" stroke="rgba(255,255,255,.45)"/>
+  <text x="72" y="278" font-size="12" font-weight="300" fill="rgba(255,255,255,.75)">Allow for 12 hours</text>
+
+  <circle cx="57" cy="298" r="5" fill="none" stroke="rgba(255,255,255,.45)"/>
+  <text x="72" y="302" font-size="12" font-weight="300" fill="rgba(255,255,255,.75)">Allow for 24 hours</text>
+
+  <circle cx="57" cy="322" r="5" fill="none" stroke="rgba(255,255,255,.45)"/>
+  <text x="72" y="326" font-size="12" font-weight="300" fill="rgba(255,255,255,.75)">Allow for 2 weeks</text>
+
+  <circle cx="57" cy="346" r="5" fill="none" stroke="rgba(255,255,255,.45)"/>
+  <text x="72" y="350" font-size="12" font-weight="300" fill="rgba(255,255,255,.75)">Allow for 1 month</text>
+
+  <circle cx="57" cy="370" r="5" fill="none" stroke="rgba(255,255,255,.45)"/>
+  <text x="72" y="374" font-size="12" font-weight="300" fill="rgba(255,255,255,.75)">Allow for 6 months</text>
+
+  <circle cx="57" cy="394" r="5" fill="none" stroke="rgba(248,113,113,.7)"/>
+  <text x="72" y="398" font-size="12" font-weight="300" fill="rgba(248,113,113,.85)">Disable all access for this IP</text>
+
+  <!-- apply button -->
+  <rect x="50" y="424" width="380" height="36" rx="4" fill="none" stroke="rgba(255,255,255,.35)"/>
+  <text x="240" y="447" text-anchor="middle" font-size="10" letter-spacing="3" fill="rgba(255,255,255,.85)">APPLY</text>
+</svg>
