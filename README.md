@@ -24,7 +24,7 @@ that is the part that never goes smoothly:
   third-party infrastructure, with the bandwidth limits and privacy
   exposure that implies.
 
-GateD takes the other approach: a visitor knocks with any browser through a CDN proxy, and the whole appliance ships as a single container. Portal, firewall, port
+GateD takes the other approach: a visitor knocks with any browser through a CDN proxy — issued credentials, plus an optional TOTP second factor for additional protection — and the whole appliance ships as a single container. Portal, firewall, port
 forwards, reverse-proxy vhosts, TLS issuance, dynamic DNS, and
 housekeeping cron arrive prewired, so published ports answer with
 silence until an authorized client signs in.
@@ -63,7 +63,8 @@ be pushed on demand from the UI.
 
 Older game servers are a natural fit, including ones that stopped
 receiving updates. The game port stays forwarded full-time, friends
-knock once in a browser and join from anywhere, and the rest of the
+knock once in a browser (credential, optional MFA for extra protection)
+and join from anywhere, and the rest of the
 internet still sees a stealth port. The iptables + socat path is
 performant enough to add no noticeable latency in normal play
 (Minecraft, Valheim, co-op titles).
@@ -109,7 +110,8 @@ and per IP from the admin UI.
 
 | Module | What it does |
 |---|---|
-| **Access Portal** | The outside-facing doorbell. Per-client credentials, timed or permanent grants, real client IP via the CDN header, optional TOTP second factor. Every knock is audit-logged, and each credential is individually revocable from the admin UI. |
+| **Access Portal** | The outside-facing doorbell. Per-client credentials, timed or permanent grants, real client IP via the CDN header. Every knock is audit-logged, and each credential is individually revocable from the admin UI. |
+| **MFA / TOTP** | Optional second factor on every portal credential — QR-code enrollment, codes verified before the whitelist grant — and on the admin login. New or admin-reset credentials are forced through password change plus MFA setup at first sign-in. |
 | **Port forwards** | Raw TCP/UDP listeners (socat) for anything that is not web traffic: SSH, Synology Drive, game servers, WireGuard. A listener goes live when added in the UI, and edits restart it automatically. |
 | **HTTP/S vhosts** | Reverse proxy for LAN web services through the gate, with optional basic auth on top as a second lock for services with weak or missing logins. |
 | **TLS automation** | Built-in certbot: issues real certificates, bundles every hostname into one SAN lineage, and auto-relinks certs onto the right vhosts after every issuance or renewal. |

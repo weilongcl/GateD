@@ -63,11 +63,16 @@
 
   <path d="M584,111 L616,111" stroke="#4c8bf5" stroke-width="2" marker-end="url(#arrBlue)"/>
 
-  <rect x="620" y="160" width="170" height="44" rx="8" fill="#f0f0f0" stroke="#888"/>
-  <text x="705" y="178" text-anchor="middle" font-size="11" fill="#333">PHP → ip-whitelist.sh</text>
-  <text x="705" y="193" text-anchor="middle" font-size="10" fill="#666">+ACCEPT 203.0.113.99 (15m–24h)</text>
-  <path d="M705,138 L705,156" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
-  <path d="M620,182 L588,182" stroke="#43a047" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrGreen)"/>
+  <rect x="620" y="152" width="170" height="42" rx="8" fill="#f3e8fd" stroke="#9b59b6" stroke-width="1.5"/>
+  <text x="705" y="170" text-anchor="middle" font-size="11" font-weight="600" fill="#6c3483">MFA challenge — TOTP code</text>
+  <text x="705" y="185" text-anchor="middle" font-size="10" fill="#6c3483">only when credential enrolled</text>
+  <path d="M705,138 L705,148" stroke="#9b59b6" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="620" y="216" width="170" height="44" rx="8" fill="#f0f0f0" stroke="#888"/>
+  <text x="705" y="234" text-anchor="middle" font-size="11" fill="#333">PHP → ip-whitelist.sh</text>
+  <text x="705" y="249" text-anchor="middle" font-size="10" fill="#666">+ACCEPT 203.0.113.99 (15m–24h)</text>
+  <path d="M705,194 L705,212" stroke="#57606a" stroke-width="1.5" marker-end="url(#arr)"/>
+  <path d="M620,238 L588,238" stroke="#43a047" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrGreen)"/>
 
   <!-- authorized lane -->
   <rect x="27" y="360" width="140" height="60" rx="8" fill="#e8f5e9" stroke="#43a047" stroke-width="1.5"/>
