@@ -1,6 +1,8 @@
 # Published image: ghcr.io/weilongcl/gated (multi-arch via docker/publish.sh,
 # amd64 tarball via docker/save-tarball.sh).
 FROM debian:12-slim
+LABEL org.opencontainers.image.source="https://github.com/weilongcl/GateD" \
+      org.opencontainers.image.description="GateD — self-service IP-whitelisting appliance for self-hosted services"
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Same package set as install.sh — no systemd needed in a container:
