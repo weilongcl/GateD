@@ -1,2 +1,3 @@
 .DS_Store
 docker/gated-latest.tar.gz
+AGENTS.local.md
