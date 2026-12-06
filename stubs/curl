@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# curl stub for DDNS/ranges tests: logs argv to $CURL_STUB_LOG, returns a
+# canned body matched on the final URL argument.
+echo "$@" >> "${CURL_STUB_LOG:-/tmp/curl-stub.log}"
+url="${@: -1}"
+method="GET"
+for a in "$@"; do case "$a" in -X) m=1;; PATCH|POST|PUT|DELETE) method="$a";; esac; done
+case "$url" in
+  *duckdns*)                 echo "OK" ;;
+  *failstub*)                echo "badauth" ;;
+  *dedyn*)                   echo "good" ;;
+  *"zones?name="*)           echo '{"result":[{"id":"zone123"}]}' ;;
+  *"dns_records?type="*)     echo '{"result":[{"id":"rec456"}]}' ;;
+  *dns_records/*)            echo '{"success":true}' ;;     # PATCH
+  *dns_records)              echo '{"success":true,"result":{"id":"rec789"}}' ;; # POST create
+  *nic/update*|*/update?*)   echo "good 203.0.113.50" ;;
+  *ipify*|*ifconfig*|*icanhazip*) echo "203.0.113.50" ;;
+  *)                         echo "STUB-OK" ;;
+esac
+exit 0

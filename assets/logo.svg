@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>GateD mark — shield with gate bars</title>
+  <path fill="#2563eb" d="M12 2.4 20 5.3v6.4c0 4.9-3.3 8.3-8 9.9-4.7-1.6-8-5-8-9.9V5.3Z"/>
+  <path stroke="#dbeafe" stroke-width="1.4" stroke-linecap="round" d="M8.3 8.2v7M12 7v9M15.7 8.2v7M7 11.6h10"/>
+</svg>
