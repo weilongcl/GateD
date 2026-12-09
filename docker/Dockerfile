@@ -59,7 +59,7 @@ RUN chmod 0755 /usr/local/sbin/*.sh \
  && chmod 0440 /etc/sudoers.d/ip-whitelist \
  && cp /usr/share/gated/gate.vhost.conf \
       /etc/apache2/sites-available/gated.conf \
- && a2enmod ssl headers auth_basic authn_file proxy proxy_http proxy_wstunnel rewrite remoteip >/dev/null 2>&1 || true \
+ && a2enmod ssl headers auth_basic authn_file proxy proxy_http proxy_wstunnel rewrite remoteip substitute >/dev/null 2>&1 || true \
  && printf 'IncludeOptional /config/cdn-remoteip.conf\n' \
       > /etc/apache2/conf-enabled/00-cdn-remoteip.conf \
  && ln -s update-cdn-whitelist.sh /usr/local/sbin/update-cloudflare-whitelist.sh \

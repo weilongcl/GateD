@@ -35,11 +35,18 @@ metadata into the fMP4 output that a number of players can't consume
 cleanly. That's where the stalls, skipped frames, and sync drift come
 from.
 
-The parameter on the request is the entire decision — Jellyfin has no
-server-side "use ts" switch, and the device profile only controls what
-the client puts in the URL. That's what makes the proxy rewrite work:
-change the parameter on the way through and every client gets mpegts
-regardless of its profile.
+`SegmentContainer` is the only input to the fMP4/mpegts decision, and
+Jellyfin has no server-side "use ts" switch, which is what makes a
+proxy rewrite work at all. But it isn't the whole recipe: the playlist
+URL also carries `VideoCodec` and `AudioCodec` capability claims, and
+those feed the transcode job's other decisions — segmentation policy,
+for one. A request carrying `SegmentContainer=ts` with a fat codec
+claim (`VideoCodec=av1,hevc,h264,vp9`) produces a different ffmpeg job
+than a genuinely ts-only client gets — irregular, GOP-boundary
+segments instead of uniform ~3s ones — and that job shape is enough to
+send some players down a broken code path even though the wire format
+is `mpegts`. To fully emulate a TS-capable client, the codec claim has
+to be rewritten along with the container.
 
 ## Fix option 1: per-client profile
 
@@ -75,7 +82,26 @@ RewriteCond %{QUERY_STRING} ^(.*&)?SegmentContainer=[^&]+(&.*)?$ [NC]
 RewriteRule ^/?(.*\.m3u8)$ /$1?%1SegmentContainer=ts%2 [PT,L]
 ```
 
-3. Save. The editor runs Apache configtest before installing, so a bad
+3. The m3u8 rewrite covers the container, but it leaves the rest of the
+   recipe alone. To normalize the whole playback recipe — so the server
+   builds the identical transcode job a ts/h264-only client would get —
+   also rewrite `TranscodingUrl` inside the `PlaybackInfo` response.
+   Every URL the client fetches afterward is derived from that string:
+
+```apache
+# Jellyfin: narrow the codec claim inside PlaybackInfo's TranscodingUrl.
+# mod_substitute required; the Accept-Encoding unset keeps the JSON
+# uncompressed so the filter can see it (these bodies are a few KB).
+<LocationMatch "^/Items/[^/]+/PlaybackInfo">
+    RequestHeader unset Accept-Encoding
+    AddOutputFilterByType SUBSTITUTE application/json
+    Substitute "s|SegmentContainer=[a-z0-9]+|SegmentContainer=ts|i"
+    Substitute "s|VideoCodec=[a-z0-9%,]+|VideoCodec=h264|i"
+    Substitute "s|AudioCodec=[a-z0-9%,]+|AudioCodec=aac|i"
+</LocationMatch>
+```
+
+4. Save. The editor runs Apache configtest before installing, so a bad
    line gets refused, not applied.
 
 Details:
@@ -89,6 +115,24 @@ Details:
   playlists. It deliberately doesn't touch segment fetches
   (`hls1/main/N.ts`) — that extension has to match what ffmpeg actually
   produced for the session, or you'll get 404s.
+- The `PlaybackInfo` patterns use a positive character class
+  (`[a-z0-9%,]+`) rather than a negated one like `[^&\"]+`, on purpose.
+  Jellyfin serializes its responses with System.Text.Json, which escapes
+  `&` inside strings as `u0026` — a negated class never sees a
+  literal `&`, so it consumes the rest of `TranscodingUrl` (including
+  `api_key`) and every subsequent request comes back 401. Matching the
+  allowed value characters directly can't overrun the parameter, and
+  it covers any client's codec list without per-client literals.
+  `AudioCodec` is narrowed to `aac` for the same reason the video claim
+  is narrowed: `opus`/`flac` claims can put codecs in the mpegts stream
+  that TS has no standard registration for.
+- `Substitute` accepts only the flags `i`, `n`, `f`, `q` — there is no
+  `g`; matching is already global. The `n` flag means "treat as a
+  literal string," which the fixed `SegmentContainer=mp4` form could
+  use; the regex forms here need no flag.
+- `mod_substitute` as an *output* filter works on any Apache 2.4.x.
+  Using it on the *request* body (rewriting `DeviceProfile` in the POST
+  itself) needs Apache ≥ 2.4.48 — the response rewrite above doesn't.
 - A stream already playing keeps its running transcode session. Start a
   new playback when you test.
 
