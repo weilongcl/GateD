@@ -261,13 +261,38 @@ function map_entry(string $e): ?array {
     if (preg_match('/^(.+):(\d+)$/', $e, $m))       return [$m[2], $m[1], $m[2], $proto];
     return null;
 }
+// FORWARD_NAMES holds "listen/proto=Display Name" pairs parallel to
+// FORWARD_MAP — display-only metadata the firewall/deploy pages use to
+// label which router rule belongs to which service.
+function forward_names(): array {
+    $out = [];
+    foreach (array_filter(explode(',', conf_get('FORWARD_NAMES'))) as $p) {
+        $eq = strpos($p, '=');
+        if ($eq !== false) $out[substr($p, 0, $eq)] = substr($p, $eq + 1);
+    }
+    return $out;
+}
+function forward_names_str(array $names): string {
+    $kv = [];
+    foreach ($names as $k => $v) $kv[] = "$k=$v";
+    return implode(',', $kv);
+}
+// Prune name pairs to entries that exist in the given map — drops orphans
+// left by removals or raw-map edits.
+function forward_names_prune(array $names, array $map): array {
+    $live = [];
+    foreach ($map as $f) $live["{$f['listen']}/{$f['proto']}"] = true;
+    return array_intersect_key($names, $live);
+}
 function forward_map(): array {
     $raw = conf_get('FORWARD_MAP');
+    $names = forward_names();
     $out = [];
     foreach (array_filter(explode(',', $raw)) as $e) {
         $p = map_entry(trim($e));
         if ($p) $out[] = ['listen' => $p[0], 'target' => $p[1], 'port' => $p[2],
-                          'proto' => $p[3], 'raw' => trim($e)];
+                          'proto' => $p[3], 'raw' => trim($e),
+                          'name' => $names["$p[0]/$p[3]"] ?? null];
     }
     return $out;
 }

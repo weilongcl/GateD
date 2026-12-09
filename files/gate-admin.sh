@@ -213,6 +213,7 @@ GATE_HTTPS_PORT="5443"
 GATE_HTTP_LISTEN="580"
 GATE_HTTPS_LISTEN="5443"
 FORWARD_MAP=""
+FORWARD_NAMES=""
 DDNS_ENABLED="no"
 DDNS_PROVIDER="dyndns"
 DDNS_HOSTNAME=""
@@ -306,6 +307,18 @@ conf-set)
           valid_port "$tp" || die "bad target port: $tp"
           t="${tgt#[}"; t="${t%]}"
           valid_host_or_ip "$t" || die "bad target: $tgt"
+        done ;;
+      FORWARD_NAMES)
+        # listen/proto=Name pairs parallel to FORWARD_MAP — display-only
+        # metadata, never reaches socat.
+        IFS=',' read -ra _n <<< "$val"
+        for n in "${_n[@]}"; do
+          [[ -z "$n" ]] && continue
+          [[ "$n" =~ ^[0-9]+/(tcp|udp|both)= ]] \
+            || die "bad FORWARD_NAMES key: $n"
+          _nm="${n#*=}"
+          [[ "$_nm" =~ ^[A-Za-z0-9]([A-Za-z0-9._ -]{0,38}[A-Za-z0-9])?$ ]] \
+            || die "bad FORWARD_NAMES name: $_nm"
         done ;;
       CONF_VERSION)
         die "CONF_VERSION is managed by the package" ;;

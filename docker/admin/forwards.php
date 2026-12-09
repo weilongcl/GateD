@@ -7,9 +7,14 @@ $map = forward_map();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     if (isset($_POST['add'])) {
+        $name   = trim($_POST['name'] ?? '');
         $listen = trim($_POST['listen'] ?? '');
         $target = trim($_POST['target'] ?? '');
         $tport  = trim($_POST['tport'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,38}[A-Za-z0-9])?$/', $name)) {
+            flash('service name: 1-40 chars — letters, digits, space, . _ -', false);
+            header('Location: forwards.php'); exit;
+        }
         if ($listen === '') {  // same suggestion the JS makes
             $s = (int)('5' . $tport);
             $listen = $s > 65535 ? (string)((int)$tport - 1) : (string)$s;
@@ -39,22 +44,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($proto !== 'tcp') $entry .= "/$proto";
         $raw    = conf_get('FORWARD_MAP');
         $new    = $raw === '' ? $entry : "$raw,$entry";
+        $names  = forward_names_prune(forward_names(), $map);
+        $names["$listen/$proto"] = $name;
         // conf-set respawns the listeners itself when FORWARD_MAP changes.
-        [$rc, $out] = admin_run(['conf-set', "FORWARD_MAP=$new"]);
+        [$rc, $out] = admin_run(['conf-set', "FORWARD_MAP=$new",
+                                 'FORWARD_NAMES=' . forward_names_str($names)]);
         if ($rc === 0) conf_flush();
         flash_apply($out, $rc === 0);
         $map = forward_map();
     } elseif (isset($_POST['del'])) {
         $keep = array_filter($map, fn($f) => $f['raw'] !== $_POST['del']);
         $new  = implode(',', array_map(fn($f) => $f['raw'], $keep));
-        [$rc, $out] = admin_run(['conf-set', "FORWARD_MAP=$new"]);
+        [$rc, $out] = admin_run(['conf-set', "FORWARD_MAP=$new",
+                                 'FORWARD_NAMES=' . forward_names_str(
+                                     forward_names_prune(forward_names(), $keep))]);
         if ($rc === 0) conf_flush();
         flash_apply($out, $rc === 0);
         $map = forward_map();
     } elseif (isset($_POST['save_raw'])) {
         $new = preg_replace('/\s+/', '', trim($_POST['raw_map'] ?? ''));
         [$rc, $out] = admin_run(['conf-set', "FORWARD_MAP=$new"]);
-        if ($rc === 0) conf_flush();
+        if ($rc === 0) {
+            conf_flush();
+            $map = forward_map();
+            admin_run(['conf-set', 'FORWARD_NAMES=' . forward_names_str(
+                forward_names_prune(forward_names(), $map))]);
+            conf_flush();
+        }
         flash_apply($out, $rc === 0);
         $map = forward_map();
     }
@@ -69,9 +85,10 @@ page_head('Port forwards');
 <h2>Active forwards</h2>
 <?php if (!$map): ?><p class="hint">None configured.</p><?php else: ?>
 <table>
-<tr><th>proto</th><th>listen port</th><th>target</th><th>target port</th><th></th></tr>
+<tr><th>service</th><th>proto</th><th>listen port</th><th>target</th><th>target port</th><th></th></tr>
 <?php foreach ($map as $f): ?>
 <tr>
+  <td><?= $f['name'] !== null ? esc($f['name']) : '—' ?></td>
   <td><?= esc($f['proto']) ?></td>
   <td><?= esc($f['listen']) ?></td>
   <td><?= esc($f['target']) ?></td>
@@ -90,6 +107,8 @@ page_head('Port forwards');
 <form method="post" data-apply>
 <?= csrf_field() ?>
 <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.75rem">
+<div><?php label('Service name','A label for what this forward exposes — shown in the table and used to name the router rule on Firewall & Docker. Letters, digits, space, . _ -; 40 chars max.') ?>
+<input type="text" name="name" maxlength="40" placeholder="NAS Drive" required></div>
 <div><?php label('Target host / IP','Where the service actually lives: a LAN IP, hostname, or a sibling container name.') ?>
 <input type="text" id="target" name="target" placeholder="192.168.1.1" required></div>
 <div><?php label('Target port (real)','The port the service listens on at that address.') ?>
@@ -140,7 +159,8 @@ reserved for this admin UI; GateD's own ports (Settings) warn.</p>
 <p class="hint">The same forwards as a comma-separated list:
 <code>ip:port</code> or <code>listen:ip:port</code> per entry, with
 <code>/udp</code> or <code>/both</code> appended for non-TCP. Saved
-verbatim after validation.</p>
+verbatim after validation — service names whose entry disappears are
+dropped.</p>
 <form method="post" data-apply>
 <?= csrf_field() ?>
 <textarea name="raw_map" rows="3"><?= esc(conf_get('FORWARD_MAP')) ?></textarea>

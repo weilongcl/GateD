@@ -880,7 +880,7 @@ PRET="$(x curl -sk -u '__sec:SecPass123!' -X POST https://127.0.0.1:5443/ -d 'cs
 ck "portal bad duration"  "Invalid" "$PRET"
 # Portal never serves over :580 — verified by the redirect suite; re-assert
 # auth bypass: unauthed portal is a bare 401 with the realm header.
-ck "portal 401 realm"    'WWW-Authenticate: Basic realm="Restricted"' \
+ck "portal 401 realm"    'WWW-Authenticate: Basic realm="Restricted Area"' \
   "$(x curl -skI https://127.0.0.1:5443/)"
 x htpasswd -D /etc/apache2/.htpasswd-gate __sec >/dev/null 2>&1
 

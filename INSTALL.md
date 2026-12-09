@@ -366,7 +366,9 @@ failures land in that vhost's own log.
 
 This works for subdomains too. Several vhosts can point at the same
 downstream server (or a downstream reverse proxy that does its own
-routing); the visitor's requested name is preserved all the way down.
+routing); the visitor's requested name is preserved all the way down —
+see *Putting GateD in front of an existing reverse proxy* below for
+that setup.
 
 ### Step 3 — Set up the Access Portal (Settings tab)
 
@@ -500,37 +502,73 @@ is added.
 
 ### Step 7 — Collect the wiring instructions (Firewall & Docker tab)
 
-This tab is a checklist generator. It reads the actual config and
-prints **two blocks to paste elsewhere**:
+This tab reads the actual config and generates the wiring. For a setup
+with publish ports `5443`/`580` and forwards "SSH host" (`522`, TCP),
+"WireGuard" (`51820`, UDP) and "Synology Drive" (`56690`, TCP), the
+first card prints the compose snippet:
 
-- a `ports:` list for the Docker config that runs the GateD container
-  itself — `docker-compose.yml` for a CLI deploy, or the stack
-  definition for Portainer: GateD's publish ports (from Settings,
-  5443/580 by default) + 54321 + every forward listen port, and
-- the router NAT rules to create: the WAN side keeps canonical ports
-  and the firewall translates — `WAN:443 → this host:5443`
-  (portal+vhosts), `WAN:80 → :580` for HTTP-01 if certs are issued,
-  `WAN:22 → :522` for the SSH forward, and so on.
+```yaml
+services:
+  gate:
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "5443:5443"        # portal + vhosts
+      - "580:580"          # Let's Encrypt HTTP-01 and https redirect
+      - "54321:54321"      # admin UI — LAN only, never router-forward it
+      - "522:522"          # port forward: SSH host
+      - "51820:51820/udp"  # port forward: WireGuard
+      - "56690:56690"      # port forward: Synology Drive
+```
 
-It also has the downstream-vhost generator (a ready-made config for the
-server *behind* GateD, so it sees real visitor IPs) if needed.
+And the second card prints the router NAT table — the WAN side keeps
+the canonical port clients dial, the firewall translates onto GateD's:
+
+| Service | Protocol | Port | Target IP | Target port |
+|---|---|---|---|---|
+| Portal + vhosts | TCP | `443` | `<host LAN IP>` | `5443` |
+| HTTPS redirect + Let's Encrypt | TCP | `80` | `<host LAN IP>` | `580` |
+| Port forward: SSH host | TCP | `22` | `<host LAN IP>` | `522` |
+| Port forward: WireGuard | UDP | `51820` | `<host LAN IP>` | `51820` |
+| Port forward: Synology Drive | TCP | `6690` | `<host LAN IP>` | `56690` |
+
+The host's LAN IP is detected from the address used to open the page
+and filled into Target IP automatically; if the admin UI was opened by
+name or localhost, the card warns and shows `<this host>` until it is
+reopened as `https://<host LAN IP>:54321`. Every rule must point at
+this host — forwarding straight to the app server leaves a direct
+WAN→app path that bypasses GateD — and `54321` is never forwarded: the
+admin UI stays inside the LAN.
+
+The tab also carries two helpers. The **downstream vhost generator**
+emits a starting-point Apache vhost for a server *behind* GateD — pick
+a saved proxy vhost and the gate's IP, and it produces the right listen
+port, a TLS skeleton, and the `mod_remoteip`/`X-Forwarded-For` trust
+lines so the app sees real visitor IPs. And the **requirements
+checklist** recaps the non-negotiables: `cap_add: NET_ADMIN`,
+`restart: unless-stopped`, the `./config → /config` mount, and a real
+Linux host or bridged Linux VM — Docker Desktop, rootless Docker, or a
+NAT'd VM hides the real client IP behind a proxy address, and
+whitelisting cannot work.
 
 ### Step 8 — Apply the docker part
 
 Copy the generated `ports:` lines into the `ports:` section of the
 Docker config that runs GateD — `docker-compose.yml` for a CLI deploy,
-or the stack definition in Portainer — then recreate the container
-(`docker compose up -d --force-recreate`, or redeploy the stack). Each
-line publishes one listen port out of the container; forwards only
-work end-to-end when the port is published.
+or the stack definition in Portainer — then `docker compose up -d`
+(or redeploy the stack). The changed config makes Docker recreate the
+container on its own; a plain `restart` would not pick the new port
+up. Each line publishes one listen port out of the container; forwards
+only work end-to-end when the port is published.
 
 Docker publishes are static, so this step repeats on every change:
 each newly added forward needs its listen port pasted into the same
-Docker config and the GateD container recreated before traffic can
+Docker config and the container recreated before traffic can
 reach it — plus the matching router NAT rule from Step 9. Until the
 recreate happens the socat listener exists but nothing outside can
 reach it; the Firewall & Docker tab always prints the current full
-list, so it is safe to re-copy the whole block each time.
+block, so it is safe to re-copy the whole thing each time.
 
 (Later, for updates: run `./reimage.sh`, which rebuilds with fresh
 packages and keeps all of `./config`.)
@@ -580,28 +618,39 @@ A complete setup: one host (`192.168.1.50`) gating a NAS
 
 **Port forwards tab:**
 
-| Listen | Target | Proto |
-|---|---|---|
-| `522` | `192.168.1.50:22` | TCP (SSH into the GateD host itself) |
-| `51820` | `192.168.1.30:51820` | UDP (WireGuard on the NAS) |
-| `56690` | `192.168.1.30:6690` | TCP (Synology Drive sync) |
+| Name | Listen | Target | Proto |
+|---|---|---|---|
+| SSH host | `522` | `192.168.1.50:22` | TCP (SSH into the GateD host itself) |
+| WireGuard | `51820` | `192.168.1.30:51820` | UDP (WireGuard on the NAS) |
+| Synology Drive | `56690` | `192.168.1.30:6690` | TCP (Synology Drive sync) |
 
-**Firewall & Docker tab then generates** the compose block:
+**Firewall & Docker tab then generates** two blocks. The compose
+snippet:
 
 ```yaml
-ports:
-  - "192.168.1.50:54321:54321"   # admin UI, LAN only
-  - "5443:5443"                  # portal + vhost HTTPS
-  - "580:580"                    # HTTP-01 / plain HTTP
-  - "522:522"
-  - "51820:51820/udp"
-  - "56690:56690"
+services:
+  gate:
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "5443:5443"        # portal + vhosts
+      - "580:580"          # Let's Encrypt HTTP-01 and https redirect
+      - "54321:54321"      # admin UI — LAN only, never router-forward it
+      - "522:522"          # port forward: SSH host
+      - "51820:51820/udp"  # port forward: WireGuard
+      - "56690:56690"      # port forward: Synology Drive
 ```
 
-And the router rules — canonical WAN ports translated onto GateD's:
-`WAN:443 → 192.168.1.50:5443`, `WAN:80 → 192.168.1.50:580`,
-`WAN:22 → 192.168.1.50:522`, `WAN:51820 → 192.168.1.50:51820`,
-`WAN:56690 → 192.168.1.50:56690`.
+And the router NAT table:
+
+| Service | Protocol | Port | Target IP | Target port |
+|---|---|---|---|---|
+| Portal + vhosts | TCP | `443` | `192.168.1.50` | `5443` |
+| HTTPS redirect + Let's Encrypt | TCP | `80` | `192.168.1.50` | `580` |
+| Port forward: SSH host | TCP | `22` | `192.168.1.50` | `522` |
+| Port forward: WireGuard | UDP | `51820` | `192.168.1.50` | `51820` |
+| Port forward: Synology Drive | TCP | `6690` | `192.168.1.50` | `56690` |
 
 **In use:** Alice, on hotel WiFi, opens `https://gate.example.com`
 (plain 443 — the firewall lands it on GateD's 5443), signs
@@ -611,6 +660,68 @@ the app server) and `ssh home.example.com` (22 again at the NAS). The
 shifted 5443/522 exist only between the firewall and GateD — clients
 never see them. Everyone else on the internet still hits a closed
 port.
+
+## Putting GateD in front of an existing reverse proxy
+
+For those already running a reverse proxy — Traefik, Nginx Proxy
+Manager, or similar — GateD can be configured in front of it rather
+than replacing it. The two coexist: the proxy keeps its routers,
+middleware, and service discovery, and GateD only narrows who is
+allowed to connect at all:
+
+```
+internet → GateD (stealth ports, whitelist, TLS) → Traefik → services
+```
+
+**Vhosts.** Add one GateD vhost per public hostname, all with the same
+**Backend URL** pointing at the proxy's internal HTTP entrypoint on the
+LAN. The visitor's requested hostname is preserved all the way down
+(`ProxyPreserveHost` is on in the template), so the downstream proxy's
+`Host()` rules keep matching unchanged, and `X-Forwarded-Proto: https`
+is set so it does not redirect-loop trying to upgrade a request that is
+already TLS at the edge. Apache adds `X-Forwarded-For` automatically.
+
+For Traefik specifically, add GateD's container IP to
+`entryPoints.<name>.forwardedHeaders.trustedIPs` (and
+`proxyProtocol.trustedIPs` if PROXY protocol is enabled) — without it
+Traefik ignores the forwarded headers and sees every request as coming
+from GateD, which breaks IP-based middlewares and log hygiene. Other
+proxies need their equivalent "trusted proxy" setting. If the
+downstream proxy only speaks HTTPS with an internal cert, either point
+the vhost at `https://...` and tick **ignore cert errors**, or use its
+plain HTTP entrypoint — the hop is LAN-side. Tick **forward ws/wss**
+for apps that use WebSockets.
+
+**Cert migration.** GateD becomes the only public
+TLS terminator, and Traefik's ACME resolver must stop trying to
+issue for the fronted hostnames: requests terminate at GateD, so
+Traefik-issued certs are never presented to clients anyway, and its
+HTTP-01/TLS-ALPN renewals would fail against the gate and spam errors.
+In order:
+
+1. Enumerate every public hostname the proxy serves on the **TLS /
+   certbot** tab and issue one SAN lineage covering them. HTTP-01
+   rides the gate's own maintenance window, so no extra ports or DNS
+   changes are needed.
+2. Remove `certresolver` from the affected Traefik routers/entrypoints
+   (or disable the resolver entirely if nothing else uses it).
+   `acme.json` can stay; it simply stops renewing those names.
+3. Traefik no longer needs WAN ports at all — move the router's
+   `80`/`443` NAT rules from Traefik to GateD, and un-publish its
+   listener ports in compose. Its entrypoints become LAN-only.
+
+Until step 3, Traefik keeps serving directly, so the migration has no
+downtime window. Anything Traefik terminates on non-HTTP (raw TCP/UDP
+entrypoints) is recreated on the **Port forwards** tab, aimed either at
+Traefik's listener or at the service directly.
+
+The trade to be aware of: every new public hostname now needs an entry
+in both systems — a GateD vhost plus whatever Traefik config it always
+needed — and the GateD side is the deliberately static list, so heavily
+dynamic environments feel the double-entry. In exchange the proxy's
+whole attack surface drops to "reachable only by whitelisted IPs," its
+per-hostname logs and middleware keep working, and nothing about how
+it routes changes.
 
 ## Bare-metal alternative
 
