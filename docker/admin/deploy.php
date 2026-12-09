@@ -12,7 +12,10 @@ $ext80  = conf_get('GATE_HTTP_PORT', '580');
 $int443 = conf_get('GATE_HTTPS_LISTEN', '5443');
 $int80  = conf_get('GATE_HTTP_LISTEN', '580');
 
-$compose = "services:\n  gate:\n    restart: unless-stopped\n    cap_add:\n      - NET_ADMIN\n    ports:\n"
+$compose = "services:\n  gate:\n    restart: unless-stopped\n    cap_add:\n      - NET_ADMIN\n"
+    . "    logging:   # cap docker's own json-file logs (stdout/stderr)\n"
+    . "      driver: json-file\n      options:\n"
+    . "        max-size: \"10m\"\n        max-file: \"3\"\n    ports:\n"
     . "      - \"$ext443:$int443\"   # portal + vhosts\n      - \"$ext80:$int80\"   # Let's Encrypt HTTP-01 and https redirect\n"
     . "      - \"54321:54321\"   # admin UI — LAN only, never router-forward it\n";
 foreach ($map as $f) {

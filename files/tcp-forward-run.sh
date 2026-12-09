@@ -46,7 +46,7 @@ if [[ "$PROTO" == udp ]]; then
   else
     DEST="UDP4:${bare}:${TARGET_PORT}"
   fi
-  exec /usr/bin/socat -d -d "UDP${FAM}-LISTEN:${PORT},fork,reuseaddr" "$DEST"
+  exec /usr/bin/socat -d "UDP${FAM}-LISTEN:${PORT},fork,reuseaddr" "$DEST"
 fi
 
 if [[ "$bare" == *:* ]]; then
@@ -55,4 +55,4 @@ else
   DEST="TCP4:${bare}:${TARGET_PORT}"
 fi
 
-exec /usr/bin/socat -d -d "TCP${FAM}-LISTEN:${PORT},fork,reuseaddr" "$DEST"
+exec /usr/bin/socat -d "TCP${FAM}-LISTEN:${PORT},fork,reuseaddr" "$DEST"

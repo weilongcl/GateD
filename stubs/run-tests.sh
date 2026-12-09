@@ -223,10 +223,13 @@ echo "$OUT" | grep -q 'PORTAL-IP OK' && ok "portal ip blank conf" || { bad "port
 x htpasswd -D /etc/apache2/.htpasswd-gate __stub || true
 
 echo "== crontab install =="
-x sh -c 'printf "@reboot /usr/local/sbin/setup-whitelist-firewall.sh\n27 3 * * * /usr/sbin/logrotate /etc/logrotate.d/gated\n7 * * * * /usr/local/sbin/ddns-update.sh\n0 5 * * 0 /usr/local/sbin/whitelist-maint-mode.sh start; certbot renew --quiet; /usr/local/sbin/whitelist-maint-mode.sh end\n15 5 * * 0 /usr/local/sbin/update-cdn-whitelist.sh\n40 4 * * 3 /usr/local/sbin/security-update.sh\n35 5 * * * /usr/local/sbin/cert-relink.sh\n" > /config/stage/crontab.test'
+x sh -c 'printf "@reboot /usr/local/sbin/setup-whitelist-firewall.sh\n27 3 * * 0 /usr/sbin/logrotate /etc/logrotate.d/gated\n32 * * * * /usr/local/sbin/log-guard.sh\n7 * * * * /usr/local/sbin/ddns-update.sh\n0 5 * * 0 /usr/local/sbin/whitelist-maint-mode.sh start; certbot renew --quiet; /usr/local/sbin/whitelist-maint-mode.sh end\n15 5 * * 0 /usr/local/sbin/update-cdn-whitelist.sh\n40 4 * * 3 /usr/local/sbin/security-update.sh\n35 5 * * * /usr/local/sbin/cert-relink.sh\n" > /config/stage/crontab.test'
 ck "cron-set installs" "crontab installed" "$(x gate-admin.sh cron-set /config/stage/crontab.test)"
 CT="$(x crontab -l)"
 ck "logrotate line present" "logrotate /etc/logrotate.d/gated" "$CT"
+ck "guard line present"     "log-guard.sh"                    "$CT"
+ck "guard card rendered"    "Log quota"                       "$(x grep -o 'Log quota' /var/www/gate-admin/cron.php | head -1)"
+ck "guard installed"        "log-guard.sh"                    "$(x test -x /usr/local/sbin/log-guard.sh && echo log-guard.sh)"
 ck "ddns line present"      "ddns-update.sh"                  "$CT"
 ck "renewal line present"   "whitelist-maint-mode.sh start"   "$CT"
 ck "reboot line present"    "@reboot /usr/local/sbin/setup-whitelist-firewall.sh" "$CT"
@@ -237,8 +240,8 @@ ck "relink line present"    "cert-relink.sh"                  "$CT"
 ck "relink card rendered"   "Cert relink sweep"               "$(x grep -o 'Cert relink sweep' /var/www/gate-admin/cron.php | head -1)"
 ck "relink installed"       "cert-relink.sh"                  "$(x test -x /usr/local/sbin/cert-relink.sh && echo cert-relink.sh)"
 ck "run-now button"        'name="run_now"'                  "$(x grep -o 'name=.run_now.' /var/www/gate-admin/cron.php | head -1)"
-ck "run-now map complete"  "6"                               "$(x grep -oE "=> \['(certbot|cron-run)'" /var/www/gate-admin/cron.php | wc -l | tr -d ' ')"
-ck "cron-run allowlist"     "cert-relink.sh"                  "$(x grep -o 'cert-relink.sh)' /usr/local/sbin/gate-admin.sh | head -1 | tr -d ')')"
+ck "run-now map complete"  "7"                               "$(x grep -oE "=> \['(certbot|cron-run)'" /var/www/gate-admin/cron.php | wc -l | tr -d ' ')"
+ck "cron-run allowlist"     "log-guard.sh"                    "$(x grep -o 'log-guard.sh)' /usr/local/sbin/gate-admin.sh | head -1 | tr -d ')')"
 
 echo "== security-update live run =="
 x /usr/local/sbin/security-update.sh >/dev/null 2>&1 || true
@@ -946,6 +949,26 @@ ck "pre-exec stray stop"      "apachectl stop" \
   "$(x grep -o 'apachectl stop' /entrypoint.sh | head -1)"
 ck "single foreground owner"  "1" \
   "$(x sh -c 'pidof apache2 >/dev/null 2>&1 && echo 1 || echo 0')"
+
+echo "== log-guard quota =="
+# Sparse fixtures: 3 x 200M archives (oldest first) + 100M live = 700M
+# apparent. Guard must prune archives oldest-first down to the 500MB cap.
+x sh -c 'rm -rf /tmp/lgtest /tmp/lgtest2; mkdir -p /tmp/lgtest;
+  truncate -s 200M /tmp/lgtest/a.log.3.gz; sleep 1;
+  truncate -s 200M /tmp/lgtest/a.log.2.gz; sleep 1;
+  truncate -s 200M /tmp/lgtest/a.log.1;
+  truncate -s 100M /tmp/lgtest/a.log'
+x sh -c 'LOGS_DIR=/tmp/lgtest log-guard.sh'
+TOT="$(x sh -c 'du -sk --apparent-size /tmp/lgtest | cut -f1')"
+ck "guard prunes to cap"  "1" "$([[ "$TOT" -le 512000 ]] && echo 1 || echo 0)"
+ck "oldest archive died"  ""  "$(x ls /tmp/lgtest/a.log.3.gz 2>/dev/null || true)"
+ck "newer archives kept"  "a.log.1" "$(x ls /tmp/lgtest/a.log.1 2>/dev/null | xargs -n1 basename)"
+ck "live file untouched"  "a.log" "$(x ls /tmp/lgtest/a.log | xargs -n1 basename)"
+# Live file alone over the cap -> keep only the 32M tail.
+x sh -c 'mkdir -p /tmp/lgtest2; truncate -s 600M /tmp/lgtest2/big.log'
+x sh -c 'LOGS_DIR=/tmp/lgtest2 log-guard.sh'
+ck "live tail kept" "33554432" "$(x stat -c %s /tmp/lgtest2/big.log)"
+x rm -rf /tmp/lgtest /tmp/lgtest2
 
 echo "== restart + system log =="
 # PID1 must be apache2 itself — apachectl as PID1 has no signal handlers

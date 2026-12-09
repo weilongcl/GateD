@@ -317,15 +317,18 @@ fi
 # ---- 6) Job daemons + maintenance crontab ------------------------------------
 # Logrotate for everything under /config/logs (apache, socat, audit, auth).
 # copytruncate because apache/socat/PHP hold open file handles — rotate
-# copies then truncates the live file, no reloads needed.
+# copies then truncates the live file, no reloads needed. The bound on
+# disk use is maxsize x rotate per family plus log-guard's hard total
+# quota — day-count retention is deliberately not promised.
 cat > /etc/logrotate.d/gated <<'EOF'
-# Audit trail retention is deliberately longer than the rest: whitelist
-# add/remove/expire history is the record of who was let in and why —
-# 720 days of rotated archives. It lives under logs/audit/ so the *.log
-# wildcard below can never match it (duplicate stanzas are fatal).
+# The audit trail gets deeper archive capacity than the rest: whitelist
+# add/remove/expire history is the record of who was let in and why.
+# It lives under logs/audit/ so the *.log wildcard below can never match
+# it (duplicate stanzas are fatal).
 /config/logs/audit/whitelist-audit.log {
-    daily
-    rotate 720
+    weekly
+    rotate 104
+    maxsize 50M
     compress
     delaycompress
     missingok
@@ -340,8 +343,9 @@ cat > /etc/logrotate.d/gated <<'EOF'
     endscript
 }
 /config/logs/*.log {
-    daily
-    rotate 365
+    weekly
+    rotate 52
+    maxsize 50M
     compress
     delaycompress
     missingok
@@ -376,7 +380,12 @@ cron 2>/dev/null || true
     [[ -n "${3:-}" ]] && line="${line/$3/}"
     echo "$line"
   }
-  emit_job 'logrotate' '27 3 * * * /usr/sbin/logrotate /etc/logrotate.d/gated'
+  emit_job 'logrotate' '27 3 * * 0 /usr/sbin/logrotate /etc/logrotate.d/gated'
+  # The quota guard runs hourly, timed just after the weekly rotation
+  # slot — on rotation day it vacuums the freshly-created archives, and
+  # the rest of the week it force-rotates oversized live files and keeps
+  # the total under /config/logs at or under 500MB.
+  emit_job 'log-guard' '32 * * * * /usr/local/sbin/log-guard.sh'
   # Like the CDN refresh below: the scheduled DDNS check stays commented
   # out while DDNS_ENABLED is off — no hourly no-op process. The Dynamic
   # DNS page toggle (un)comments it via ddns_cron_sync.

@@ -479,10 +479,13 @@ Four jobs live here, each with its own schedule card:
   entries configured on the Dynamic DNS page when it changes
   (default: hourly; provider API calls only fire on a change).
 - **Log rotation** — rotates every log under `/config/logs/`
-  (default: nightly, 14 days kept).
+  (default: weekly overnight; any single file past 50MB rotates early).
+- **Log quota** — enforces a 500MB hard cap on total size under
+  `/config/logs/`: rotates oversized files, then vacuums the oldest
+  rotated archives (default: hourly, timed just after the rotation job).
 
 Each card rewrites only its own crontab line; the `@reboot` firewall
-rebuild and anything else is preserved. All four survive container
+rebuild and anything else is preserved. All of them survive container
 rebuilds.
 
 ### Dynamic DNS (Dynamic DNS tab) — *optional*

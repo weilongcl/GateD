@@ -35,7 +35,7 @@ page_head('Logs');
 
 <div class="card">
 <p class="warn"><strong>Live logs only.</strong> Each keeps a ~500-line tail
-across the daily rotation, so anything older has already rolled off. Rotated
+across the weekly rotation, so anything older has already rolled off. Rotated
 copies (<code>name.log.1</code>, <code>name.log.2.gz</code>, …) are not listed
 here; check <code>/config/logs/</code> on the host for history.</p>
 <?php if (!$files): ?><p class="hint">No log files yet.</p><?php else: ?>

@@ -457,7 +457,7 @@ job-run)
       # "Run now" from the Cron page — same allowlist as the managed jobs.
       mapfile -t args < "$JOBS_DIR/$jid.args"
       case "${args[0]:-}" in
-        update-cdn-whitelist.sh|ddns-update.sh|security-update.sh|cert-relink.sh)
+        update-cdn-whitelist.sh|ddns-update.sh|security-update.sh|cert-relink.sh|log-guard.sh)
           cmd=("/usr/local/sbin/${args[0]}") ;;
         logrotate) cmd=(/usr/sbin/logrotate /etc/logrotate.d/gated) ;;
         *) jdie "script not allowed: ${args[0]:-}" ;;

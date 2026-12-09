@@ -44,6 +44,7 @@ COPY files/ip-whitelist.sh \
      files/security-update.sh \
      files/cert-relink.sh \
      files/wl-expire.sh \
+     files/log-guard.sh \
      files/gate-admin.sh \
      /usr/local/sbin/
 COPY files/gate.vhost.conf /usr/share/gated/gate.vhost.conf

@@ -196,7 +196,7 @@ for s in ip-whitelist.sh setup-whitelist-firewall.sh \
          update-cdn-whitelist.sh whitelist-maint-mode.sh \
          tcp-forward-setup.sh tcp-forward-run.sh update-config.sh \
          ddns-update.sh cert-relink.sh security-update.sh \
-         wl-expire.sh gate-admin.sh; do
+         wl-expire.sh log-guard.sh gate-admin.sh; do
   install -m 0755 -o root -g root "$FILES/$s" "$SBIN/$s"
 done
 ln -sf update-cdn-whitelist.sh "$SBIN/update-cloudflare-whitelist.sh"  # legacy alias

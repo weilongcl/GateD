@@ -33,8 +33,15 @@ $JOBS = [
         'label'   => 'Log rotation',
         'match'   => 'logrotate',
         'cmd'     => '/usr/sbin/logrotate /etc/logrotate.d/gated',
-        'default' => '27 3 * * *',
-        'desc'    => 'Rotates every <code>*.log</code> under <code>/config/logs/</code> — Apache, forwards, auth, DDNS. Keeps 365 days compressed; the whitelist audit log under <code>/config/logs/audit/</code> keeps 720 days.',
+        'default' => '27 3 * * 0',
+        'desc'    => 'Rotates every <code>*.log</code> under <code>/config/logs/</code> — Apache, forwards, auth, DDNS. Weekly is a good default; any single file past 50MB rotates early. Total log volume is capped by the quota job below, not by a day count.',
+    ],
+    'guard' => [
+        'label'   => 'Log quota',
+        'match'   => 'log-guard',
+        'cmd'     => '/usr/local/sbin/log-guard.sh',
+        'default' => '32 * * * *',
+        'desc'    => 'Hard cap on total size under <code>/config/logs/</code> — journald-style vacuum. Rotates oversized live files early, then deletes the oldest rotated archives; if live logs alone exceed the cap, the largest keep only their tail. Hourly is a good default — timed just after the rotation slot so on rotation day it vacuums the fresh archives. The cap is 500MB regardless of schedule.',
     ],
     'security' => [
         'label'   => 'Security updates',
@@ -60,6 +67,7 @@ $RUNNOW = [
     'cdn'      => ['cron-run', ['update-cdn-whitelist.sh']],
     'ddns'     => ['cron-run', ['ddns-update.sh']],
     'rotate'   => ['cron-run', ['logrotate']],
+    'guard'    => ['cron-run', ['log-guard.sh']],
     'security' => ['cron-run', ['security-update.sh']],
     'relink'   => ['cron-run', ['cert-relink.sh']],
 ];
