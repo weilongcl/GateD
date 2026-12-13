@@ -281,7 +281,7 @@ fi
 
 # ---- 4) Gate basic-auth creds (persist under /config/auth) -------------------
 if [[ ! -f "$CONFIG_DIR/auth/.htpasswd-gate" ]]; then
-  GU="${GATE_USER:-admin}"
+  GU="${GATE_USER:-admin}"; GU="${GU,,}"   # usernames are canonical lowercase
   if [[ -z "${GATE_PASS:-}" ]]; then
     GATE_PASS="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     echo "================================================" >&2

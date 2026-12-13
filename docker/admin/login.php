@@ -18,7 +18,8 @@ $pending = $_SESSION['admin_pending'] ?? null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     sleep(1); // blunt online brute force; the admin is LAN-only regardless
-    $user = trim($_POST['user'] ?? '');
+    // usernames are canonical lowercase — see gc_save in settings.php
+    $user = strtolower(trim($_POST['user'] ?? ''));
     $pass = $_POST['pass'] ?? '';
 
     if ($pending !== null && isset($_POST['totp_code'])) {

@@ -87,6 +87,7 @@ prompt CFGA_HOSTNAME "Gate hostname (e.g. gate.example.com)"
   || die "Invalid hostname: $CFGA_HOSTNAME"
 
 prompt CFGA_USER "Basic-auth username for the gate" "gate"
+CFGA_USER="${CFGA_USER,,}"   # usernames are canonical lowercase
 prompt_secret CFGA_PASS "Basic-auth password for '$CFGA_USER'"
 [[ -n "$CFGA_PASS" ]] || die "Password may not be empty"
 

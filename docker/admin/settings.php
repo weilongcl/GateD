@@ -63,7 +63,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
         if (!$okcur) { sleep(1); echo json_encode(['ok' => false, 'err' => 'current password incorrect']); exit; }
-        $nu  = trim($_POST['new_user'] ?? '');
+        // usernames are canonical lowercase — emails-as-usernames stay stable
+        // against external IdP claims and case-flipped browser input
+        $nu  = strtolower(trim($_POST['new_user'] ?? ''));
         $np  = $_POST['new_pass'] ?? '';
         $np2 = $_POST['new_pass2'] ?? '';
         if (!preg_match('/^[a-zA-Z0-9._@+-]{1,64}$/', $nu)) {
@@ -133,7 +135,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Sets must_reset so the next portal sign-in forces a fresh password
         // (and fresh MFA enrollment for MFA-enabled users).
         header('Content-Type: application/json');
-        $u  = trim($_POST['gc_user'] ?? '');
+        $u  = strtolower(trim($_POST['gc_user'] ?? ''));
         $p  = $_POST['gc_pass'] ?? '';
         $p2 = $_POST['gc_pass2'] ?? '';
         $users = gate_users();
@@ -160,7 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         exit;
     } elseif (isset($_POST['gc_save'])) {
-        $u = trim($_POST['gc_user'] ?? '');
+        $u = strtolower(trim($_POST['gc_user'] ?? ''));
         $p = $_POST['gc_pass'] ?? '';
         // '|' is the meta-file separator — swap it for '/' so a comment can
         // never corrupt the gate-users.comments line format.
@@ -201,7 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 . ($mfa ? ' and enroll MFA' : ''), true);
         }
     } elseif (isset($_POST['gc_del'])) {
-        $u = trim($_POST['gc_del']);
+        $u = strtolower(trim($_POST['gc_del']));
         $users = gate_users();
         if (!isset($users[$u])) {
             flash('no such user', false);

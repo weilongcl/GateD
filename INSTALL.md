@@ -394,7 +394,7 @@ With exposure on, two things to do:
    or add more here. Each user gets their own login, so when someone
    leaves their credential is deleted rather than rotating a shared
    one. The comment field is a private note for the admin ("for
-   Alice's visit"), never shown to the visitor.
+   alice@isp-example.com — holiday visit"), never shown to the visitor.
 
 The portal is meant to be an unlisted door. It sits behind basic auth
 (crawlers get a 401), sends `X-Robots-Tag: noindex`, and tells visitors
@@ -617,7 +617,8 @@ A complete setup: one host (`192.168.1.50`) gating a NAS
 | `dsm.example.com` | `https://192.168.1.30:5001` | ignore cert errors + require sign-in |
 
 **Settings tab:** GateD FQDN `gate.example.com`, publish ports
-`5443`/`580`, portal credentials `alice`/`bob` (one per family member).
+`5443`/`580`, portal credentials `alice@isp-example.com`/`bob@isp-example.com`
+(one per family member).
 
 **Port forwards tab:**
 
@@ -657,7 +658,7 @@ And the router NAT table:
 
 **In use:** Alice, on hotel WiFi, opens `https://gate.example.com`
 (plain 443 — the firewall lands it on GateD's 5443), signs
-in as `alice`, picks 12 hours. Her laptop and the hotel TV (same
+in as `alice@isp-example.com`, picks 12 hours. Her laptop and the hotel TV (same
 egress IP) can now reach `https://photos.example.com` (443 again at
 the app server) and `ssh home.example.com` (22 again at the NAS). The
 shifted 5443/522 exist only between the firewall and GateD — clients

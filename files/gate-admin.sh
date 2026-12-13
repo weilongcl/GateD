@@ -583,6 +583,7 @@ admin-cert)
 
 gate-pass)
   user="${1:-}"; pass="${2:-}"
+  user="${user,,}"   # usernames are canonical lowercase
   [[ "$user" =~ ^[a-zA-Z0-9._@+-]+$ ]] || die "bad username"
   [[ -n "$pass" ]] || die "empty password"
   # Password changes only — this is the portal self-service path, and an

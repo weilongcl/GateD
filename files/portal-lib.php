@@ -184,7 +184,10 @@ function gate_portal_require_auth(): string
     // name still must differ from the admin's (cookies ignore :port),
     // and the session has to exist before the credential check so a
     // just-rotated password can be recognised (pw_prev grace below).
-    $gateUser = $_SERVER['PHP_AUTH_USER'] ?? null;
+    // usernames are canonical lowercase (set at creation) — normalise the
+    // browser's input so "Alice@x.com" and "alice@x.com" are the same user
+    $gateUser = isset($_SERVER['PHP_AUTH_USER'])
+        ? strtolower($_SERVER['PHP_AUTH_USER']) : null;
     $gatePass = $_SERVER['PHP_AUTH_PW']   ?? null;
     if ($gateUser !== null) {
         ini_set('session.use_strict_mode', '1');   // refuse client-chosen ids
